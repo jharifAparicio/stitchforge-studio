@@ -10,3 +10,6 @@ geo.workspace = true
 glam.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+cargo-husky.workspace = true

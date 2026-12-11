@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+HASH=$(git rev-parse --short HEAD)
+echo "✅ Commit [$HASH] registrado en '$BRANCH'."
+git status -s
