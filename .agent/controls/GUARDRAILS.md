@@ -44,4 +44,43 @@ Ningún algoritmo de generación o modificación de puntadas puede violar los l�
   * **PROHIBIDO** que el modelo de IA genere coordenadas crudas de puntadas $(X, Y)$ directamente.
   * El modelo únicamente predice **parámetros de configuración** (tipo de puntada recomendado, espaciado/densidad en mm, compensación de tire en mm, capas de *underlay*, ángulos y orden de secuenciación) que luego ejecuta el motor determinista `core-geom`.
 * **Privacidad y ejecución 100% local:**
-  * **PROHIBIDO** realizar llamadas de red, telemetría externa o subida de diseños/pesos a servidores en la nube. Todo el almacenamiento
+  * **PROHIBIDO** realizar llamadas de red, telemetría externa o subida de diseños/pesos a servidores en la nube. Todo el almacenamiento (SQLite) y aprendizaje incremental ocurre localmente en el equipo del usuario.
+* **Prioridad de seguridad física sobre predicción:**
+  * Si una predicción del modelo aprendido viola un límite físico (por ejemplo, sugiere una densidad excesiva para una columna estrecha), las reglas físicas base (*priors* deterministas) tienen prioridad absoluta y acotan el valor.
+
+---
+
+## 4. Estándares de Ingeniería en Rust
+
+* **Manejo estricto de errores:**
+  * **PROHIBIDO** usar `.unwrap()` o `.expect()` en código de librería (`core-geom`, `io-formats`, `smart-assist`). Todos los errores deben modelarse con enums tipados usando `thiserror` y propagarse con `Result<T, E>`.
+  * El uso de `anyhow` queda restringido al binario `studio-ui` y a pruebas/herramientas CLI.
+* **Cero advertencias de compilación:**
+  * Todo código nuevo debe pasar `cargo check --workspace`, `cargo test --workspace` y `cargo clippy --workspace -- -D warnings` antes de considerarse listo.
+* **Propiedad intelectual (Clean Room Design):**
+  * **PROHIBIDO** copiar código fuente descompilado, tablas binarias propietarias cifradas o activos comerciales con copyright (como fuentes `.ESA` o muestras `.EMB` comerciales). Toda la lógica geométrica y matemática se implementa desde cero siguiendo las especificaciones funcionales del SRS.
+
+  ## 5. Flujo de Trabajo GitFlow y Reglas de GitHub
+
+Todo desarrollo (humano o asistido por IA en Antigravity) debe seguir estrictamente GitFlow vinculado a *Issues* de GitHub:
+
+### Estructura de Ramas
+- **`main`**: Código estable de producción / releases etiquetados (`v0.1.0`, `v0.2.0`). **PROHIBIDO** hacer commits directos o merges desde ramas `feature/*`. Solo recibe merges desde `release/*` o `hotfix/*`.
+- **`develop`**: Rama de integración continua. Todo el trabajo diario converge aquí mediante Pull Requests (PR) verificados.
+- **`feature/<issue-id>-<descripcion-corta>`**: Creada siempre desde `develop` para resolver un único Issue (ej. `feature/02-dst-binary-parser`). Se fusiona de vuelta a `develop` con `--no-ff` o *Squash and Merge* y luego se elimina.
+- **`release/vX.Y.Z`**: Creada desde `develop` al completar todos los Issues de un Milestone. Solo admite correcciones de bugs, ajuste de versiones y documentación antes de fusionarse a `main` y `develop`.
+- **`hotfix/vX.Y.Z-<descripcion>`**: Creada desde `main` únicamente para corregir fallos críticos en una versión publicada; se fusiona tanto a `main` como a `develop`.
+
+### Convención de Commits (Conventional Commits)
+Formato obligatorio: `<tipo>(<scope>): <descripción imperativa> (#<issue>)`
+- **Tipos permitidos:** `feat`, `fix`, `refactor`, `test`, `docs`, `perf`, `chore`.
+- **Scopes permitidos:** `core-geom`, `io-formats`, `smart-assist`, `studio-ui`, `agent`, `ci`.
+- **Ejemplo:** `feat(io-formats): implement Tajima DST ternary decoder and writer (#2)`
+
+### Reglas de Ejecución por Issue
+1. **Ningún código sin Issue:** Antes de abrir una rama `feature/`, debe existir el Issue correspondiente en GitHub con sus criterios de aceptación claros.
+2. **Un Issue = Una Rama = Un PR:** No mezclar cambios de `core-geom` con cambios experimentales de `studio-ui` en el mismo PR, salvo que el Issue lo especifique explícitamente.
+3. **Verificación previa al PR:** Antes de fusionar a `develop`, deben pasar sin errores ni advertencias:
+   - `cargo test --workspace`
+   - `cargo clippy --workspace -- -D warnings`
+   - `cargo fmt --check`

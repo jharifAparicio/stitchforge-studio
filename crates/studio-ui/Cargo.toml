@@ -10,3 +10,6 @@ io-formats = { path = "../io-formats" }
 smart-assist = { path = "../smart-assist" }
 iced.workspace = true
 anyhow.workspace = true
+
+[dev-dependencies]
+cargo-husky.workspace = true

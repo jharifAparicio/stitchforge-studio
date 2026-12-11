@@ -428,6 +428,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cargo-husky"
+version = "1.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b02b629252fe8ef6460461409564e2c21d0c8e77e0944f3d189ff06c4e932ad"
+
+[[package]]
 name = "cc"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -550,6 +556,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 name = "core-geom"
 version = "0.1.0"
 dependencies = [
+ "cargo-husky",
  "geo",
  "glam 0.34.3",
  "kurbo 0.13.1",
@@ -1590,6 +1597,7 @@ name = "io-formats"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "cargo-husky",
  "core-geom",
  "serde",
  "thiserror 2.0.21",
@@ -3006,6 +3014,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 name = "smart-assist"
 version = "0.1.0"
 dependencies = [
+ "cargo-husky",
  "core-geom",
  "rusqlite",
  "serde",
@@ -3169,6 +3178,7 @@ name = "studio-ui"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cargo-husky",
  "core-geom",
  "iced",
  "io-formats",

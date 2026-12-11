@@ -1,0 +1,31 @@
+#!/usr/bin/env sh
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+if [ "$BRANCH" = "main" ] || [ "$BRANCH" = "develop" ]; then
+  echo "❌ Error GitFlow: No hagas commits directos en '$BRANCH'. Usa una rama feature/*, fix/* o chore/*."
+  exit 1
+fi
+
+echo "🔍 Verificando formato en todo el workspace (cargo fmt)..."
+cargo fmt --all -- --check || {
+  echo "❌ Error: Ejecuta 'cargo fmt --all' antes de hacer commit."
+  exit 1
+}
+
+echo "📎 Ejecutando Clippy en todo el workspace..."
+cargo clippy --workspace --all-targets -- -D warnings || {
+  echo "❌ Error: Corrige las advertencias de Clippy antes de hacer commit."
+  exit 1
+}
+
+echo "🛡️ Verificando Guardrails (.unwrap / .expect) en todos los crates de librería..."
+if grep -rnE "\.(unwrap|expect)\(" crates/*/src --exclude-dir=studio-ui; then
+  echo "❌ Violación de Guardrail: No uses .unwrap() ni .expect() en código de producción de los crates de librería. Propaga errores con thiserror."
+  exit 1
+fi
+
+echo "🧪 Ejecutando tests rápidos del workspace..."
+cargo test --workspace --lib || {
+  echo "❌ Error: Hay tests fallando en el workspace."
+  exit 1
+}

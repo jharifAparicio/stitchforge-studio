@@ -9,3 +9,6 @@ core-geom = { path = "../core-geom" }
 serde.workspace = true
 rusqlite.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+cargo-husky.workspace = true
