@@ -253,11 +253,11 @@ mod tests {
     #[test]
     fn sanitize_filters_short_stitches_and_preserves_empty_controls() {
         let input = vec![
-            StitchCommand::Stitch(0.0, 0.0), // empty stitch control
+            StitchCommand::Stitch(0.0, 0.0),   // empty stitch control
             StitchCommand::Stitch(0.15, 0.10), // ~0.18 mm -> filtered
-            StitchCommand::Stitch(1.0, 0.0), // 1.0 mm from (0,0) -> kept
-            StitchCommand::Stitch(1.1, 0.1), // ~0.14 mm -> filtered
-            StitchCommand::Stitch(2.5, 0.0), // ~1.5 mm from (1,0) -> kept
+            StitchCommand::Stitch(1.0, 0.0),   // 1.0 mm from (0,0) -> kept
+            StitchCommand::Stitch(1.1, 0.1),   // ~0.14 mm -> filtered
+            StitchCommand::Stitch(2.5, 0.0),   // ~1.5 mm from (1,0) -> kept
             StitchCommand::Trim,
             StitchCommand::End,
         ];

@@ -377,12 +377,7 @@ fn decode_body(body: &[u8], options: DstOptions) -> Result<Vec<StitchCommand>, D
     Ok(commands)
 }
 
-fn flush_zero_jumps(
-    commands: &mut Vec<StitchCommand>,
-    streak: &mut u8,
-    cur_x: i32,
-    cur_y: i32,
-) {
+fn flush_zero_jumps(commands: &mut Vec<StitchCommand>, streak: &mut u8, cur_x: i32, cur_y: i32) {
     while *streak > 0 {
         commands.push(StitchCommand::Jump(
             f64::from(cur_x) / 10.0,
@@ -396,28 +391,68 @@ fn decode_delta(b0: u8, b1: u8, b2: u8) -> (i32, i32) {
     let mut dx = 0_i32;
     let mut dy = 0_i32;
 
-    if (b0 & 0x01) != 0 { dx += 1; }
-    if (b0 & 0x02) != 0 { dx -= 1; }
-    if (b0 & 0x04) != 0 { dx += 9; }
-    if (b0 & 0x08) != 0 { dx -= 9; }
-    if (b0 & 0x10) != 0 { dy += 9; }
-    if (b0 & 0x20) != 0 { dy -= 9; }
-    if (b0 & 0x40) != 0 { dy += 1; }
-    if (b0 & 0x80) != 0 { dy -= 1; }
+    if (b0 & 0x01) != 0 {
+        dx += 1;
+    }
+    if (b0 & 0x02) != 0 {
+        dx -= 1;
+    }
+    if (b0 & 0x04) != 0 {
+        dx += 9;
+    }
+    if (b0 & 0x08) != 0 {
+        dx -= 9;
+    }
+    if (b0 & 0x10) != 0 {
+        dy += 9;
+    }
+    if (b0 & 0x20) != 0 {
+        dy -= 9;
+    }
+    if (b0 & 0x40) != 0 {
+        dy += 1;
+    }
+    if (b0 & 0x80) != 0 {
+        dy -= 1;
+    }
 
-    if (b1 & 0x01) != 0 { dx += 3; }
-    if (b1 & 0x02) != 0 { dx -= 3; }
-    if (b1 & 0x04) != 0 { dx += 27; }
-    if (b1 & 0x08) != 0 { dx -= 27; }
-    if (b1 & 0x10) != 0 { dy += 27; }
-    if (b1 & 0x20) != 0 { dy -= 27; }
-    if (b1 & 0x40) != 0 { dy += 3; }
-    if (b1 & 0x80) != 0 { dy -= 3; }
+    if (b1 & 0x01) != 0 {
+        dx += 3;
+    }
+    if (b1 & 0x02) != 0 {
+        dx -= 3;
+    }
+    if (b1 & 0x04) != 0 {
+        dx += 27;
+    }
+    if (b1 & 0x08) != 0 {
+        dx -= 27;
+    }
+    if (b1 & 0x10) != 0 {
+        dy += 27;
+    }
+    if (b1 & 0x20) != 0 {
+        dy -= 27;
+    }
+    if (b1 & 0x40) != 0 {
+        dy += 3;
+    }
+    if (b1 & 0x80) != 0 {
+        dy -= 3;
+    }
 
-    if (b2 & 0x04) != 0 { dx += 81; }
-    if (b2 & 0x08) != 0 { dx -= 81; }
-    if (b2 & 0x10) != 0 { dy += 81; }
-    if (b2 & 0x20) != 0 { dy -= 81; }
+    if (b2 & 0x04) != 0 {
+        dx += 81;
+    }
+    if (b2 & 0x08) != 0 {
+        dx -= 81;
+    }
+    if (b2 & 0x10) != 0 {
+        dy += 81;
+    }
+    if (b2 & 0x20) != 0 {
+        dy -= 81;
+    }
 
     (dx, dy)
 }
@@ -457,18 +492,58 @@ fn encode_triplet(dx: i32, dy: i32, ctrl: u8) -> Result<[u8; 3], DstError> {
     let mut b2 = ctrl | 0x03;
 
     // X trits: 1, 3, 9, 27, 81
-    if tx[0] > 0 { b0 |= 0x01; } else if tx[0] < 0 { b0 |= 0x02; }
-    if tx[1] > 0 { b1 |= 0x01; } else if tx[1] < 0 { b1 |= 0x02; }
-    if tx[2] > 0 { b0 |= 0x04; } else if tx[2] < 0 { b0 |= 0x08; }
-    if tx[3] > 0 { b1 |= 0x04; } else if tx[3] < 0 { b1 |= 0x08; }
-    if tx[4] > 0 { b2 |= 0x04; } else if tx[4] < 0 { b2 |= 0x08; }
+    if tx[0] > 0 {
+        b0 |= 0x01;
+    } else if tx[0] < 0 {
+        b0 |= 0x02;
+    }
+    if tx[1] > 0 {
+        b1 |= 0x01;
+    } else if tx[1] < 0 {
+        b1 |= 0x02;
+    }
+    if tx[2] > 0 {
+        b0 |= 0x04;
+    } else if tx[2] < 0 {
+        b0 |= 0x08;
+    }
+    if tx[3] > 0 {
+        b1 |= 0x04;
+    } else if tx[3] < 0 {
+        b1 |= 0x08;
+    }
+    if tx[4] > 0 {
+        b2 |= 0x04;
+    } else if tx[4] < 0 {
+        b2 |= 0x08;
+    }
 
     // Y trits: 1, 3, 9, 27, 81
-    if ty[0] > 0 { b0 |= 0x40; } else if ty[0] < 0 { b0 |= 0x80; }
-    if ty[1] > 0 { b1 |= 0x40; } else if ty[1] < 0 { b1 |= 0x80; }
-    if ty[2] > 0 { b0 |= 0x10; } else if ty[2] < 0 { b0 |= 0x20; }
-    if ty[3] > 0 { b1 |= 0x10; } else if ty[3] < 0 { b1 |= 0x20; }
-    if ty[4] > 0 { b2 |= 0x10; } else if ty[4] < 0 { b2 |= 0x20; }
+    if ty[0] > 0 {
+        b0 |= 0x40;
+    } else if ty[0] < 0 {
+        b0 |= 0x80;
+    }
+    if ty[1] > 0 {
+        b1 |= 0x40;
+    } else if ty[1] < 0 {
+        b1 |= 0x80;
+    }
+    if ty[2] > 0 {
+        b0 |= 0x10;
+    } else if ty[2] < 0 {
+        b0 |= 0x20;
+    }
+    if ty[3] > 0 {
+        b1 |= 0x10;
+    } else if ty[3] < 0 {
+        b1 |= 0x20;
+    }
+    if ty[4] > 0 {
+        b2 |= 0x10;
+    } else if ty[4] < 0 {
+        b2 |= 0x20;
+    }
 
     Ok([b0, b1, b2])
 }
