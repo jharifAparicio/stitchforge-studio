@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+
+COMMIT_MSG_FILE=$1
+COMMIT_MSG=$(head -n 1 "$COMMIT_MSG_FILE")
+
+if echo "$COMMIT_MSG" | grep -qE "^Merge "; then
+  exit 0
+fi
+
+PATTERN="^(feat|fix|refactor|test|docs|perf|chore|ci)(\((core-geom|io-formats|smart-assist|studio-ui|agent|ci|deps|workspace)\))?: .{5,}"
+
+if ! echo "$COMMIT_MSG" | grep -qE "$PATTERN"; then
+  echo "❌ Formato de commit inválido: '$COMMIT_MSG'"
+  echo "✅ Formato esperado: <tipo>(<scope>): <descripción breve>"
+  echo "   Tipos:  feat | fix | refactor | test | docs | perf | chore | ci"
+  echo "   Scopes: core-geom | io-formats | smart-assist | studio-ui | agent | ci | deps | workspace"
+  echo "   Ejemplo: feat(io-formats): implement DST ternary triplet decoder (#2)"
+  exit 1
+fi

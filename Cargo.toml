@@ -29,3 +29,6 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 
 # Interfaz Gráfica Nativa
 iced = { version = "0.14", features = ["canvas", "wgpu", "tokio"] }
+
+# Git hooks / Dev tooling
+cargo-husky = { version = "1.5", default-features = false, features = ["user-hooks"] }
