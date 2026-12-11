@@ -1,0 +1,12 @@
+[package]
+name = "studio-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-geom = { path = "../core-geom" }
+io-formats = { path = "../io-formats" }
+smart-assist = { path = "../smart-assist" }
+iced.workspace = true
+anyhow.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "smart-assist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core-geom = { path = "../core-geom" }
+serde.workspace = true
+rusqlite.workspace = true
+thiserror.workspace = true

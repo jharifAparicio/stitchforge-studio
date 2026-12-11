@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-geom",
+    "crates/io-formats",
+    "crates/smart-assist",
+    "crates/studio-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later" # O "MIT OR Apache-2.0" según la licencia que elijas
+
+[workspace.dependencies]
+# Matemáticas y Geometría 2D
+kurbo = "0.11"
+geo = "0.28"
+glam = "0.29"
+
+# Serialización y Manejo de Errores
+serde = { version = "1.0", features = ["derive"] }
+bincode = "1.3"
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Base de datos embebida para el Copiloto IA
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+# Interfaz Gráfica Nativa
+iced = { version = "0.14", features = ["canvas", "wgpu", "tokio"] }

@@ -1,0 +1,12 @@
+[package]
+name = "core-geom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kurbo.workspace = true
+geo.workspace = true
+glam.workspace = true
+serde.workspace = true
+thiserror.workspace = true
