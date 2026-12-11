@@ -14,13 +14,13 @@ license = "GPL-3.0-or-later" # O "MIT OR Apache-2.0" según la licencia que elij
 
 [workspace.dependencies]
 # Matemáticas y Geometría 2D
-kurbo = "0.11"
-geo = "0.28"
-glam = "0.29"
+kurbo = "0.13"
+geo = "0.34"
+glam = "0.34.3"
 
 # Serialización y Manejo de Errores
 serde = { version = "1.0", features = ["derive"] }
-bincode = "1.3"
+bincode = "3.0"
 thiserror = "2.0"
 anyhow = "1.0"
 
