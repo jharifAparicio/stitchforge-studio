@@ -1,14 +1,6 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+pub mod dst;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use dst::{
+    DST_HEADER_LEN, DST_MAX_DELTA_UNITS, DstDesign, DstError, DstHeader, DstOptions, read_dst,
+    read_dst_with_options, write_dst, write_dst_with_options,
+};
