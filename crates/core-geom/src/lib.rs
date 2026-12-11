@@ -1,14 +1,7 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+pub mod stitch;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use stitch::{
+    ABS_MIN_STITCH_LENGTH_MM, DEFAULT_MIN_STITCH_LENGTH_MM, MAX_DST_STEP_MM, MAX_EXP_STEP_MM,
+    MAX_SATIN_LENGTH_MM, SanitizeOptions, StitchBounds, StitchCommand, StitchStats, compute_stats,
+    sanitize_stitches, split_long_steps,
+};
