@@ -1,14 +1,17 @@
 pub mod pull_comp;
+pub mod routing;
 pub mod run;
 pub mod satin;
 pub mod stitch;
 pub mod tatami;
+pub mod tie;
 pub mod underlay;
 
 pub use pull_comp::{
     DEFAULT_PULL_COMP_MM, PullCompMode, PullCompParams, apply_pull_comp_ring,
     apply_pull_compensation, flatten_ring, offset_closed_ring, ring_to_bezpath,
 };
+pub use routing::{BranchParams, RoutableObject, branch_same_color_group, optimize_closest_join};
 pub use run::{
     DEFAULT_CHORD_GAP_MM, DEFAULT_RUN_MIN_LENGTH_MM, DEFAULT_RUN_NOMINAL_LENGTH_MM, RunParams,
     RunVariant, generate_run,
@@ -27,6 +30,9 @@ pub use tatami::{
     DEFAULT_TATAMI_OVERLAP_ROWS, DEFAULT_TATAMI_ROW_SPACING_MM, DEFAULT_TATAMI_STAGGER,
     DEFAULT_TATAMI_STITCH_LENGTH_MM, DEFAULT_TATAMI_TRAVEL_MARGIN_MM, TatamiParams, TatamiRegion,
     generate_tatami,
+};
+pub use tie::{
+    DEFAULT_TIE_LENGTH_MM, TieMethod, TieParams, generate_tie_in, generate_tie_off, wrap_with_ties,
 };
 pub use underlay::{
     UnderlayKind, UnderlayLayer, UnderlayParams, generate_column_underlay, generate_region_underlay,
