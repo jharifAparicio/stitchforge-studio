@@ -1,0 +1,250 @@
+//! Dockable contextual panels (`Propiedades`, `Lista Color-Objeto`, `Aros`) and Color Palette bar.
+
+use iced::border;
+use iced::widget::{button, column, container, row, scrollable, slider, text};
+use iced::{Alignment, Color, Element, Length};
+
+use crate::digitizing::{DigitizedShape, ObjectStitchType};
+use crate::hoops::{HoopPreset, STANDARD_HOOPS};
+use crate::renderer::THREAD_COLORS;
+
+/// UI messages emitted by contextual panels and the color palette.
+#[derive(Debug, Clone)]
+pub enum PanelMsg {
+    SelectShape(usize),
+    ToggleVisible(usize),
+    ToggleLocked(usize),
+    MoveUp(usize),
+    MoveDown(usize),
+    ToggleGroupSelected,
+    SetObjectStitchType(ObjectStitchType),
+    SetDensity(f64),
+    SetAngle(f64),
+    SetSatinWidth(f64),
+    SetPullComp(f64),
+    ToggleUnderlay,
+    SelectColor(usize),
+    SelectHoop(HoopPreset),
+    AutoHoop,
+    AutoStartEnd,
+}
+
+/// Renders the dockable right sidebar containing Hoops, Properties, and Color-Object List.
+pub fn view_side_panel<'a, M>(
+    shapes: &'a [DigitizedShape],
+    selected: Option<usize>,
+    active_hoop: HoopPreset,
+    map_msg: fn(PanelMsg) -> M,
+) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let hoops_section = view_hoops_section(active_hoop, map_msg);
+    let props_section = view_properties_section(selected.and_then(|i| shapes.get(i)), map_msg);
+    let list_section = view_color_object_list(shapes, selected, map_msg);
+
+    let panel = column![hoops_section, props_section, list_section]
+        .spacing(12)
+        .width(Length::Fill);
+
+    container(scrollable(panel).height(Length::Fill))
+        .width(Length::Fixed(285.0))
+        .height(Length::Fill)
+        .padding(10)
+        .into()
+}
+
+/// Renders the bottom thread color palette strip.
+pub fn view_color_palette<'a, M>(active_color: usize, map_msg: fn(PanelMsg) -> M) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let mut swatches = row![text("Palette:").size(12)]
+        .spacing(6)
+        .align_y(Alignment::Center);
+    for (idx, &color) in THREAD_COLORS.iter().enumerate() {
+        let active = idx == active_color;
+        let btn = button(text(format!("{}", idx + 1)).size(11))
+            .width(Length::Fixed(28.0))
+            .style(move |_theme, _status| button::Style {
+                background: Some(color.into()),
+                text_color: Color::from_rgb(0.06, 0.06, 0.08),
+                border: border::Border {
+                    color: if active {
+                        Color::WHITE
+                    } else {
+                        Color::from_rgba(1.0, 1.0, 1.0, 0.25)
+                    },
+                    width: if active { 2.0 } else { 1.0 },
+                    radius: 4.0.into(),
+                },
+                ..button::Style::default()
+            })
+            .on_press(map_msg(PanelMsg::SelectColor(idx)));
+        swatches = swatches.push(btn);
+    }
+
+    container(swatches)
+        .padding([4, 10])
+        .width(Length::Fill)
+        .into()
+}
+
+fn view_hoops_section<'a, M>(active_hoop: HoopPreset, map_msg: fn(PanelMsg) -> M) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let mut preset_row = row![].spacing(4);
+    for hoop in STANDARD_HOOPS {
+        let label = if hoop == active_hoop {
+            format!("{}*", hoop.width_mm as u32)
+        } else {
+            format!("{}", hoop.width_mm as u32)
+        };
+        preset_row = preset_row
+            .push(button(text(label).size(11)).on_press(map_msg(PanelMsg::SelectHoop(hoop))));
+    }
+
+    column![
+        text(format!("Aro: {}", active_hoop.name)).size(13),
+        preset_row,
+        row![
+            button(text("Aro Auto").size(11)).on_press(map_msg(PanelMsg::AutoHoop)),
+            button(text("Inicio/Fin Auto").size(11)).on_press(map_msg(PanelMsg::AutoStartEnd)),
+        ]
+        .spacing(6),
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn view_properties_section<'a, M>(
+    shape: Option<&'a DigitizedShape>,
+    map_msg: fn(PanelMsg) -> M,
+) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let Some(s) = shape else {
+        return column![
+            text("Propiedades").size(13),
+            text("Selecciona o digitaliza un objeto.").size(11),
+        ]
+        .spacing(4)
+        .into();
+    };
+
+    let type_btn = |st: ObjectStitchType, name: &str| {
+        let lbl = if s.stitch_type == st {
+            format!("{name}*")
+        } else {
+            name.to_string()
+        };
+        button(text(lbl).size(11)).on_press(map_msg(PanelMsg::SetObjectStitchType(st)))
+    };
+
+    let mut col = column![
+        text(format!("Propiedades (Obj #{})", s.id)).size(13),
+        row![
+            type_btn(ObjectStitchType::Run, "Run"),
+            type_btn(ObjectStitchType::TripleRun, "Triple"),
+            type_btn(ObjectStitchType::Satin, "Satin"),
+            type_btn(ObjectStitchType::Tatami, "Tatami"),
+        ]
+        .spacing(4),
+        text(format!("Densidad / Paso: {:.2} mm", s.density_mm)).size(11),
+        slider(0.25..=1.20, s.density_mm, move |v| {
+            map_msg(PanelMsg::SetDensity(v))
+        })
+        .step(0.02),
+        text(format!("Ángulo: {:.0}°", s.stitch_angle_deg)).size(11),
+        slider(
+            0.0..=180.0,
+            s.stitch_angle_deg.rem_euclid(180.0),
+            move |v| { map_msg(PanelMsg::SetAngle(v)) }
+        )
+        .step(5.0),
+        text(format!("Pull Comp: {:.2} mm", s.pull_comp_mm)).size(11),
+        slider(0.0..=0.60, s.pull_comp_mm, move |v| {
+            map_msg(PanelMsg::SetPullComp(v))
+        })
+        .step(0.05),
+    ]
+    .spacing(4);
+
+    if s.stitch_type == ObjectStitchType::Satin {
+        col = col
+            .push(text(format!("Ancho Satén: {:.1} mm", s.satin_width_mm)).size(11))
+            .push(
+                slider(1.0..=10.0, s.satin_width_mm, move |v| {
+                    map_msg(PanelMsg::SetSatinWidth(v))
+                })
+                .step(0.2),
+            );
+    }
+
+    let ul_lbl = if s.underlay_enabled {
+        "Underlay: ON"
+    } else {
+        "Underlay: OFF"
+    };
+    col = col.push(button(text(ul_lbl).size(11)).on_press(map_msg(PanelMsg::ToggleUnderlay)));
+    col.into()
+}
+
+fn view_color_object_list<'a, M>(
+    shapes: &'a [DigitizedShape],
+    selected: Option<usize>,
+    map_msg: fn(PanelMsg) -> M,
+) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let mut col = column![
+        row![
+            text(format!("Color-Objeto ({})", shapes.len())).size(13),
+            button(text("Agrupar/Des").size(11)).on_press(map_msg(PanelMsg::ToggleGroupSelected)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(6);
+
+    for (idx, s) in shapes.iter().enumerate() {
+        let is_sel = selected == Some(idx);
+        let swatch = THREAD_COLORS[s.color_index % THREAD_COLORS.len()];
+        let vis = if s.visible { "V" } else { "-" };
+        let lck = if s.locked { "L" } else { "U" };
+        let grp = s.group_id.map_or_else(String::new, |g| format!(" G{g}"));
+        let title = format!(
+            "{}#{}{} {:?}",
+            if is_sel { ">" } else { "" },
+            s.id,
+            grp,
+            s.stitch_type
+        );
+
+        let item = row![
+            button(text(" ").size(11))
+                .width(Length::Fixed(16.0))
+                .style(move |_, _| button::Style {
+                    background: Some(swatch.into()),
+                    ..button::Style::default()
+                })
+                .on_press(map_msg(PanelMsg::SelectShape(idx))),
+            button(text(title).size(11))
+                .width(Length::Fill)
+                .on_press(map_msg(PanelMsg::SelectShape(idx))),
+            button(text(vis).size(10)).on_press(map_msg(PanelMsg::ToggleVisible(idx))),
+            button(text(lck).size(10)).on_press(map_msg(PanelMsg::ToggleLocked(idx))),
+            button(text("^").size(10)).on_press(map_msg(PanelMsg::MoveUp(idx))),
+            button(text("v").size(10)).on_press(map_msg(PanelMsg::MoveDown(idx))),
+        ]
+        .spacing(3)
+        .align_y(Alignment::Center);
+
+        col = col.push(item);
+    }
+
+    col.into()
+}

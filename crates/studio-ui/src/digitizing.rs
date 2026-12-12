@@ -101,9 +101,14 @@ pub struct DigitizedShape {
     pub closed: bool,
     pub stitch_angle_deg: f64,
     pub satin_width_mm: f64,
+    pub density_mm: f64,
+    pub pull_comp_mm: f64,
     pub entry_mm: (f64, f64),
     pub exit_mm: (f64, f64),
     pub underlay_enabled: bool,
+    pub visible: bool,
+    pub locked: bool,
+    pub group_id: Option<u64>,
     pub stitches: Vec<StitchCommand>,
 }
 
@@ -129,9 +134,14 @@ impl DigitizedShape {
             closed,
             stitch_angle_deg: 25.0,
             satin_width_mm: 3.0,
+            density_mm: 0.40,
+            pull_comp_mm: 0.25,
             entry_mm,
             exit_mm,
             underlay_enabled,
+            visible: true,
+            locked: false,
+            group_id: None,
             stitches: Vec::new(),
         };
         shape.stitches = synthesize_shape_stitches(&shape);
@@ -242,13 +252,20 @@ pub fn synthesize_shape_stitches(shape: &DigitizedShape) -> Vec<StitchCommand> {
                 rail_b: rb.to_bezpath(),
                 rungs: Vec::new(),
             };
-            generate_satin(&col, SatinParams::default())
+            generate_satin(
+                &col,
+                SatinParams {
+                    density_factor: (shape.density_mm / 0.40).clamp(0.4, 2.5),
+                    ..SatinParams::default()
+                },
+            )
         }
         ObjectStitchType::Tatami => {
             if shape.nodes.len() < 3 {
                 return Vec::new();
             }
             let pull = PullCompParams {
+                amount_mm: shape.pull_comp_mm.max(0.0),
                 stitch_angle_deg: shape.stitch_angle_deg,
                 ..PullCompParams::default()
             };
@@ -272,6 +289,7 @@ pub fn synthesize_shape_stitches(shape: &DigitizedShape) -> Vec<StitchCommand> {
                 &region,
                 TatamiParams {
                     stitch_angle_deg: shape.stitch_angle_deg,
+                    row_spacing_mm: shape.density_mm.clamp(0.25, 1.50),
                     ..TatamiParams::default()
                 },
             ));

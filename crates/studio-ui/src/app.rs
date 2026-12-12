@@ -1,4 +1,4 @@
-//! Main `StudioApp` state, workshop keyboard shortcuts (`F2–F9`, `H`), and toolbar/status layout.
+//! Main `StudioApp` state, workshop keyboard shortcuts (`F2–F9`, `H`), panels, and layout.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -12,6 +12,8 @@ use crate::camera::ViewportCamera;
 use crate::digitizing::{
     ActiveTool, DigitizedShape, DigitizingDraft, ObjectStitchType, recompute_smooth_handles,
 };
+use crate::hoops::{HoopPreset, STANDARD_HOOPS, auto_center_start_end, auto_select_hoop};
+use crate::panels::{PanelMsg, view_color_palette, view_side_panel};
 use crate::renderer::{
     BackdropState, CanvasEventMsg, MeasureState, PlayerState, StitchCanvas, ViewMode,
 };
@@ -22,6 +24,7 @@ use crate::worker::{EngineWorker, LoadedDesign, WorkerCommand, WorkerOutcome};
 #[derive(Debug, Clone)]
 pub enum Message {
     Canvas(CanvasEventMsg),
+    Panel(PanelMsg),
     WorkerPoll,
     PlayerTick,
     KeyEvent(keyboard::Event),
@@ -50,6 +53,7 @@ pub struct StudioApp {
     worker: EngineWorker,
     cache: canvas::Cache,
     camera: ViewportCamera,
+    active_hoop: HoopPreset,
     design_label: String,
     commands: Vec<StitchCommand>,
     bounds: StitchBounds,
@@ -61,6 +65,7 @@ pub struct StudioApp {
     underlay_enabled: bool,
     shapes: Vec<DigitizedShape>,
     next_shape_id: u64,
+    next_group_id: u64,
     draft: DigitizingDraft,
     reshape: ReshapeState,
     measure: MeasureState,
@@ -85,6 +90,7 @@ impl StudioApp {
             worker,
             cache: canvas::Cache::new(),
             camera: ViewportCamera::default(),
+            active_hoop: STANDARD_HOOPS[0],
             design_label: "Loading...".to_string(),
             commands: Vec::new(),
             bounds: StitchBounds::default(),
@@ -96,13 +102,14 @@ impl StudioApp {
             underlay_enabled: true,
             shapes: Vec::new(),
             next_shape_id: 1,
+            next_group_id: 1,
             draft: DigitizingDraft::default(),
             reshape: ReshapeState::default(),
             measure: MeasureState::default(),
             player: PlayerState::default(),
             backdrop: build_demo_backdrop(),
             cursor_world_mm: (0.0, 0.0),
-            last_viewport: Size::new(1180.0, 720.0),
+            last_viewport: Size::new(900.0, 680.0),
             last_frame_ms: 0.0,
             last_tick_at: Instant::now(),
             status_note: "Ready".to_string(),
@@ -127,12 +134,13 @@ impl StudioApp {
         }
     }
 
-    /// Handles UI, canvas, worker, and keyboard events.
+    /// Handles UI, canvas, panel, worker, and keyboard events.
     pub fn update(&mut self, message: Message) {
         match message {
             Message::WorkerPoll => self.poll_worker(),
             Message::PlayerTick => self.tick_player(),
             Message::Canvas(ev) => self.handle_canvas_event(ev),
+            Message::Panel(p) => self.handle_panel_msg(p),
             Message::KeyEvent(ev) => self.handle_key_event(ev),
             Message::SetViewMode(mode) => {
                 self.view_mode = mode;
@@ -188,6 +196,134 @@ impl StudioApp {
         }
     }
 
+    fn handle_panel_msg(&mut self, msg: PanelMsg) {
+        match msg {
+            PanelMsg::SelectShape(idx) => {
+                if idx < self.shapes.len() {
+                    self.reshape.selected_shape = Some(idx);
+                    self.cache.clear();
+                }
+            }
+            PanelMsg::ToggleVisible(idx) => {
+                if let Some(s) = self.shapes.get_mut(idx) {
+                    s.visible = !s.visible;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::ToggleLocked(idx) => {
+                if let Some(s) = self.shapes.get_mut(idx) {
+                    s.locked = !s.locked;
+                }
+            }
+            PanelMsg::MoveUp(idx) => {
+                if idx > 0 && idx < self.shapes.len() {
+                    self.shapes.swap(idx, idx - 1);
+                    if self.reshape.selected_shape == Some(idx) {
+                        self.reshape.selected_shape = Some(idx - 1);
+                    }
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::MoveDown(idx) => {
+                if idx + 1 < self.shapes.len() {
+                    self.shapes.swap(idx, idx + 1);
+                    if self.reshape.selected_shape == Some(idx) {
+                        self.reshape.selected_shape = Some(idx + 1);
+                    }
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::ToggleGroupSelected => {
+                if let Some(idx) = self.reshape.selected_shape
+                    && let Some(s) = self.shapes.get_mut(idx)
+                {
+                    if s.group_id.is_some() {
+                        s.group_id = None;
+                    } else {
+                        s.group_id = Some(self.next_group_id);
+                        self.next_group_id += 1;
+                    }
+                }
+            }
+            PanelMsg::SetObjectStitchType(st) => {
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.stitch_type = st;
+                    s.closed = matches!(st, ObjectStitchType::Tatami);
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::SetDensity(v) => {
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.density_mm = v;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::SetAngle(deg) => {
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.stitch_angle_deg = deg;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::SetSatinWidth(w) => {
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.satin_width_mm = w;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::SetPullComp(p) => {
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.pull_comp_mm = p;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::ToggleUnderlay => {
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.underlay_enabled = !s.underlay_enabled;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::SelectColor(c) => {
+                let color = c % 8;
+                self.active_color = color;
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.color_index = color;
+                    self.trigger_worker_regen();
+                }
+            }
+            PanelMsg::SelectHoop(hoop) => {
+                self.active_hoop = hoop;
+                self.cache.clear();
+            }
+            PanelMsg::AutoHoop => {
+                self.active_hoop = auto_select_hoop(self.bounds);
+                self.status_note = format!("Auto Hoop: {}", self.active_hoop.name);
+                self.cache.clear();
+            }
+            PanelMsg::AutoStartEnd => {
+                let (dx, dy) = auto_center_start_end(&mut self.shapes);
+                self.status_note = format!("Centered ({dx:.1}, {dy:.1}) mm");
+                self.trigger_worker_regen();
+            }
+        }
+    }
+
+    fn selected_unlocked_shape_mut(&mut self) -> Option<&mut DigitizedShape> {
+        let idx = self.reshape.selected_shape?;
+        let s = self.shapes.get_mut(idx)?;
+        if s.locked {
+            self.status_note = format!("Obj #{} is locked", s.id);
+            return None;
+        }
+        Some(s)
+    }
+
+    fn trigger_worker_regen(&self) {
+        if !self.shapes.is_empty() {
+            self.worker
+                .send(WorkerCommand::RegenerateShapes(self.shapes.clone()));
+        }
+    }
+
     fn poll_worker(&mut self) {
         while let Some(res) = self.worker.try_recv() {
             match res {
@@ -197,14 +333,18 @@ impl StudioApp {
                     commands,
                     bounds,
                     stitch_count,
+                    regen_ms,
                 }) => {
                     self.shapes = shapes;
                     self.commands = commands;
                     self.bounds = bounds;
                     self.stitch_count = stitch_count;
                     self.player.visible_commands = self.commands.len();
-                    self.status_note =
-                        format!("{} objects, {} stitches", self.shapes.len(), stitch_count);
+                    self.status_note = format!(
+                        "{} objs, {} stitches ({regen_ms:.2} ms)",
+                        self.shapes.len(),
+                        stitch_count
+                    );
                     self.cache.clear();
                 }
                 Ok(WorkerOutcome::ExportedDst(path)) => {
@@ -239,6 +379,7 @@ impl StudioApp {
         self.commands = design.commands;
         self.bounds = design.bounds;
         self.stitch_count = design.stitch_count;
+        self.active_hoop = auto_select_hoop(self.bounds);
         self.player.visible_commands = self.commands.len();
         self.player.playing = false;
         self.camera.fit_bounds(
@@ -282,8 +423,7 @@ impl StudioApp {
         self.shapes.push(shape);
         self.reshape.selected_shape = Some(self.shapes.len() - 1);
         self.design_label = format!("Digitized ({} objs)", self.shapes.len());
-        self.worker
-            .send(WorkerCommand::RegenerateShapes(self.shapes.clone()));
+        self.trigger_worker_regen();
     }
 
     fn trigger_export_dst(&mut self) {
@@ -326,6 +466,7 @@ impl StudioApp {
                     && let (Some(si), Some(handle)) =
                         (self.reshape.selected_shape, self.reshape.dragging)
                     && let Some(shape) = self.shapes.get_mut(si)
+                    && !shape.locked
                 {
                     apply_reshape_drag(shape, handle, w);
                 }
@@ -359,6 +500,7 @@ impl StudioApp {
                 let tol = 10.0 / self.camera.zoom_px_per_mm;
                 if let Some(si) = self.reshape.selected_shape
                     && let Some(shape) = self.shapes.get(si)
+                    && !shape.locked
                 {
                     self.reshape.dragging = hit_test_reshape_handle(shape, w, tol);
                 }
@@ -370,8 +512,7 @@ impl StudioApp {
                     {
                         recompute_smooth_handles(&mut shape.nodes);
                     }
-                    self.worker
-                        .send(WorkerCommand::RegenerateShapes(self.shapes.clone()));
+                    self.trigger_worker_regen();
                 }
             }
         }
@@ -408,13 +549,11 @@ impl StudioApp {
             Key::Named(Named::F6) => self.update(Message::SetStitchType(ObjectStitchType::Tatami)),
             Key::Named(Named::F7) => self.rotate_selected_angle(15.0),
             Key::Named(Named::F8) => {
-                self.underlay_enabled = !self.underlay_enabled;
-                if let Some(si) = self.reshape.selected_shape
-                    && let Some(shape) = self.shapes.get_mut(si)
-                {
-                    shape.underlay_enabled = self.underlay_enabled;
-                    self.worker
-                        .send(WorkerCommand::RegenerateShapes(self.shapes.clone()));
+                let ul = !self.underlay_enabled;
+                self.underlay_enabled = ul;
+                if let Some(s) = self.selected_unlocked_shape_mut() {
+                    s.underlay_enabled = ul;
+                    self.trigger_worker_regen();
                 }
             }
             Key::Named(Named::F9) => self.trigger_export_dst(),
@@ -456,12 +595,9 @@ impl StudioApp {
     }
 
     fn rotate_selected_angle(&mut self, delta_deg: f64) {
-        if let Some(si) = self.reshape.selected_shape
-            && let Some(shape) = self.shapes.get_mut(si)
-        {
-            shape.stitch_angle_deg = (shape.stitch_angle_deg + delta_deg) % 360.0;
-            self.worker
-                .send(WorkerCommand::RegenerateShapes(self.shapes.clone()));
+        if let Some(s) = self.selected_unlocked_shape_mut() {
+            s.stitch_angle_deg = (s.stitch_angle_deg + delta_deg) % 360.0;
+            self.trigger_worker_regen();
         }
     }
 
@@ -477,7 +613,7 @@ impl StudioApp {
         self.cache.clear();
     }
 
-    /// Renders the workshop toolbar, 2D/3D canvas, and millimeter status bar.
+    /// Renders the workshop toolbar, 2D/3D canvas, contextual side panel, palette, and status bar.
     #[must_use]
     pub fn view(&self) -> Element<'_, Message> {
         let tool_tag = |tool: ActiveTool, label: &str| {
@@ -497,8 +633,6 @@ impl StudioApp {
                 .on_press(Message::SetTool(ActiveTool::Reshape)),
             button(text(tool_tag(ActiveTool::Measure, "[M] Measure")).size(12))
                 .on_press(Message::SetTool(ActiveTool::Measure)),
-            button(text(format!("[C] Color #{}", self.active_color + 1)).size(12))
-                .on_press(Message::CycleColor),
             button(text("[Enter] Gen").size(12)).on_press(Message::CloseAndGenerate),
             button(text("[F9] .DST").size(12)).on_press(Message::ExportDst),
             button(text("[T] View").size(12)).on_press(Message::SetViewMode(
@@ -510,6 +644,7 @@ impl StudioApp {
             )),
             button(text("[D] Bg").size(12)).on_press(Message::ToggleBackdrop),
             button(text("[Shift+R] Play").size(12)).on_press(Message::TogglePlayer),
+            button(text("Fit [F]").size(12)).on_press(Message::FitDesign),
             button(text("Sample").size(12)).on_press(Message::LoadSample),
             button(text("50k").size(12)).on_press(Message::LoadStress50k),
         ]
@@ -525,6 +660,7 @@ impl StudioApp {
         let viewport = canvas(StitchCanvas {
             cache: &self.cache,
             camera: &self.camera,
+            hoop_mm: (self.active_hoop.width_mm, self.active_hoop.height_mm),
             commands: &self.commands,
             view_mode: self.view_mode,
             active_tool: self.active_tool,
@@ -537,6 +673,14 @@ impl StudioApp {
         .width(Length::Fill)
         .height(Length::Fill);
 
+        let side_panel = view_side_panel(
+            &self.shapes,
+            self.reshape.selected_shape,
+            self.active_hoop,
+            Message::Panel,
+        );
+
+        let palette_bar = view_color_palette(self.active_color, Message::Panel);
         let sel_label = reshape_shape.map_or_else(String::new, |s| format!(" | Obj #{}", s.id));
         let status = row![
             text(format!(
@@ -550,18 +694,17 @@ impl StudioApp {
             ))
             .size(12),
             text(format!("Stitches: {}", self.stitch_count)).size(12),
-            text(format!(
-                "Ctrl 15°: {}",
-                if self.draft.ctrl_held { "ON" } else { "off" }
-            ))
-            .size(12),
+            text(format!("Hoop: {}", self.active_hoop.name)).size(12),
             text(format!("Status: {}", self.status_note)).size(12),
         ]
-        .spacing(16);
+        .spacing(14);
 
         column![
             container(toolbar).padding(6).width(Length::Fill),
-            viewport,
+            row![viewport, side_panel]
+                .width(Length::Fill)
+                .height(Length::Fill),
+            palette_bar,
             container(status).padding([4, 10]).width(Length::Fill),
         ]
         .width(Length::Fill)

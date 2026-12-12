@@ -5,8 +5,13 @@ use iced::{Color, Point, Size};
 
 use crate::camera::ViewportCamera;
 
-/// Draws the background, millimeter grid, 100x100mm hoop outline, and edge rulers.
-pub fn draw_grid_and_rulers(frame: &mut Frame, cam: &ViewportCamera, size: Size) {
+/// Draws the background, millimeter grid, active hoop outline, and edge rulers.
+pub fn draw_grid_and_rulers(
+    frame: &mut Frame,
+    cam: &ViewportCamera,
+    size: Size,
+    hoop_mm: (f64, f64),
+) {
     // Dark workshop background
     frame.fill_rectangle(Point::ORIGIN, size, Color::from_rgb(0.09, 0.10, 0.12));
 
@@ -52,9 +57,11 @@ pub fn draw_grid_and_rulers(frame: &mut Frame, cam: &ViewportCamera, size: Size)
         axis_stroke,
     );
 
-    // 100x100 mm standard hoop outline
-    let hoop_tl = cam.world_to_screen((-50.0, 50.0), size);
-    let hoop_br = cam.world_to_screen((50.0, -50.0), size);
+    // Active hoop outline centered at (0, 0)
+    let half_hw = hoop_mm.0 * 0.5;
+    let half_hh = hoop_mm.1 * 0.5;
+    let hoop_tl = cam.world_to_screen((-half_hw, half_hh), size);
+    let hoop_br = cam.world_to_screen((half_hw, -half_hh), size);
     let hoop_rect = Path::rounded_rectangle(
         hoop_tl,
         Size::new(

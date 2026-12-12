@@ -4,6 +4,8 @@ mod app;
 mod camera;
 mod canvas_grid;
 mod digitizing;
+mod hoops;
+mod panels;
 mod renderer;
 mod reshape;
 mod worker;

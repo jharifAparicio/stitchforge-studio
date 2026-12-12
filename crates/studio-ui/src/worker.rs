@@ -44,6 +44,7 @@ pub enum WorkerOutcome {
         commands: Vec<StitchCommand>,
         bounds: StitchBounds,
         stitch_count: usize,
+        regen_ms: f64,
     },
     ExportedDst(PathBuf),
 }
@@ -106,10 +107,14 @@ fn handle_command(cmd: WorkerCommand) -> Result<WorkerOutcome, String> {
         WorkerCommand::LoadStress50k => Ok(WorkerOutcome::Loaded(build_stress_50k_design())),
         WorkerCommand::LoadFile(path) => load_file_design(&path).map(WorkerOutcome::Loaded),
         WorkerCommand::RegenerateShapes(mut shapes) => {
+            let started = std::time::Instant::now();
             let mut commands = Vec::new();
             let mut prev_color: Option<usize> = None;
             for shape in &mut shapes {
                 shape.stitches = synthesize_shape_stitches(shape);
+                if !shape.visible {
+                    continue;
+                }
                 if let Some(pc) = prev_color {
                     if pc != shape.color_index {
                         commands.push(StitchCommand::Trim);
@@ -125,11 +130,13 @@ fn handle_command(cmd: WorkerCommand) -> Result<WorkerOutcome, String> {
                 commands.push(StitchCommand::End);
             }
             let stats = compute_stats(&commands);
+            let regen_ms = started.elapsed().as_secs_f64() * 1000.0;
             Ok(WorkerOutcome::ShapesRegenerated {
                 shapes,
                 commands,
                 bounds: stats.bounds,
                 stitch_count: stats.stitch_count,
+                regen_ms,
             })
         }
         WorkerCommand::ExportDst {
