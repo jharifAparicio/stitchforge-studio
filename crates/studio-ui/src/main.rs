@@ -3,7 +3,9 @@
 mod app;
 mod camera;
 mod canvas_grid;
+mod digitizing;
 mod renderer;
+mod reshape;
 mod worker;
 
 use iced::Theme;

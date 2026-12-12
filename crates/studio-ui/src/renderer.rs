@@ -8,6 +8,8 @@ use iced::{Color, Event, Point, Rectangle, Renderer, Size, Theme, Vector};
 use crate::camera::ViewportCamera;
 pub use crate::canvas_grid::BackdropState;
 use crate::canvas_grid::{draw_backdrop_grid, draw_grid_and_rulers, draw_measure_overlay};
+use crate::digitizing::{ActiveTool, DigitizedShape, DigitizingDraft, NodeKind};
+use crate::reshape::draw_digitizing_overlay;
 
 const THREAD_COLORS: [Color; 8] = [
     Color::from_rgb(0.24, 0.56, 0.98),
@@ -82,6 +84,16 @@ pub enum CanvasEventMsg {
         pos_px: Point,
         bounds: Size,
     },
+    DigitizeClick {
+        pos_px: Point,
+        bounds: Size,
+        kind: NodeKind,
+    },
+    ReshapePress {
+        pos_px: Point,
+        bounds: Size,
+    },
+    ReshapeRelease,
 }
 
 /// Iced `canvas::Program` rendering the grid, backdrop, stitches, and overlays.
@@ -90,9 +102,12 @@ pub struct StitchCanvas<'a> {
     pub camera: &'a ViewportCamera,
     pub commands: &'a [StitchCommand],
     pub view_mode: ViewMode,
+    pub active_tool: ActiveTool,
     pub measure: &'a MeasureState,
     pub player: &'a PlayerState,
     pub backdrop: &'a BackdropState,
+    pub draft: &'a DigitizingDraft,
+    pub reshape_shape: Option<&'a DigitizedShape>,
 }
 
 impl<Message> canvas::Program<Message> for StitchCanvas<'_>
@@ -131,7 +146,7 @@ where
                     .and_capture(),
                 )
             }
-            mouse::Event::ButtonPressed(mouse::Button::Middle | mouse::Button::Right) => {
+            mouse::Event::ButtonPressed(mouse::Button::Middle) => {
                 if let Some(pos) = cursor_pos {
                     state.panning = true;
                     state.last_cursor = Some(pos);
@@ -139,13 +154,14 @@ where
                 }
                 None
             }
-            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+            mouse::Event::ButtonPressed(mouse::Button::Right) => {
                 let pos = cursor_pos?;
-                if self.measure.active {
+                if self.active_tool == ActiveTool::Digitize {
                     return Some(
-                        Action::publish(Message::from(CanvasEventMsg::MeasureClick {
+                        Action::publish(Message::from(CanvasEventMsg::DigitizeClick {
                             pos_px: pos,
                             bounds: bounds.size(),
+                            kind: NodeKind::Smooth,
                         }))
                         .and_capture(),
                     );
@@ -154,11 +170,54 @@ where
                 state.last_cursor = Some(pos);
                 Some(Action::capture())
             }
+            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                let pos = cursor_pos?;
+                match self.active_tool {
+                    ActiveTool::Measure => {
+                        return Some(
+                            Action::publish(Message::from(CanvasEventMsg::MeasureClick {
+                                pos_px: pos,
+                                bounds: bounds.size(),
+                            }))
+                            .and_capture(),
+                        );
+                    }
+                    ActiveTool::Digitize => {
+                        return Some(
+                            Action::publish(Message::from(CanvasEventMsg::DigitizeClick {
+                                pos_px: pos,
+                                bounds: bounds.size(),
+                                kind: NodeKind::Corner,
+                            }))
+                            .and_capture(),
+                        );
+                    }
+                    ActiveTool::Reshape => {
+                        return Some(
+                            Action::publish(Message::from(CanvasEventMsg::ReshapePress {
+                                pos_px: pos,
+                                bounds: bounds.size(),
+                            }))
+                            .and_capture(),
+                        );
+                    }
+                    ActiveTool::Select => {}
+                }
+                state.panning = true;
+                state.last_cursor = Some(pos);
+                Some(Action::capture())
+            }
             mouse::Event::ButtonReleased(
                 mouse::Button::Left | mouse::Button::Middle | mouse::Button::Right,
             ) => {
+                let was_panning = state.panning;
                 state.panning = false;
                 state.last_cursor = None;
+                if !was_panning && self.active_tool == ActiveTool::Reshape {
+                    return Some(Action::publish(Message::from(
+                        CanvasEventMsg::ReshapeRelease,
+                    )));
+                }
                 None
             }
             mouse::Event::CursorMoved { .. } => {
@@ -205,11 +264,25 @@ where
             );
         });
 
-        if self.measure.active
-            && let (Some(a), Some(b)) = (self.measure.anchor_mm, self.measure.hover_mm)
-        {
+        let has_measure = self.measure.active
+            && self.measure.anchor_mm.is_some()
+            && self.measure.hover_mm.is_some();
+        let has_digitizing_overlay = !self.draft.nodes.is_empty() || self.reshape_shape.is_some();
+
+        if has_measure || has_digitizing_overlay {
             let mut overlay = Frame::new(renderer, size);
-            draw_measure_overlay(&mut overlay, self.camera, size, a, b);
+            if let (Some(a), Some(b)) = (self.measure.anchor_mm, self.measure.hover_mm)
+                && self.measure.active
+            {
+                draw_measure_overlay(&mut overlay, self.camera, size, a, b);
+            }
+            draw_digitizing_overlay(
+                &mut overlay,
+                self.camera,
+                size,
+                self.draft,
+                self.reshape_shape,
+            );
             return vec![base_geom, overlay.into_geometry()];
         }
 
@@ -224,7 +297,11 @@ where
     ) -> mouse::Interaction {
         if state.panning {
             mouse::Interaction::Grabbing
-        } else if self.measure.active && cursor.is_over(bounds) {
+        } else if matches!(
+            self.active_tool,
+            ActiveTool::Measure | ActiveTool::Digitize | ActiveTool::Reshape
+        ) && cursor.is_over(bounds)
+        {
             mouse::Interaction::Crosshair
         } else if cursor.is_over(bounds) {
             mouse::Interaction::Grab

@@ -8,7 +8,9 @@ use core_geom::{
     ContourEl, ContourPath, StitchBounds, StitchCommand, TatamiParams, TatamiRegion, compute_stats,
     generate_tatami,
 };
-use io_formats::{read_dst, read_stf};
+use io_formats::{read_dst, read_stf, write_dst};
+
+use crate::digitizing::{DigitizedShape, synthesize_shape_stitches};
 
 /// Commands sent from `studio-ui` to the background worker thread.
 #[derive(Debug, Clone)]
@@ -16,6 +18,12 @@ pub enum WorkerCommand {
     LoadSamplePatch,
     LoadStress50k,
     LoadFile(PathBuf),
+    RegenerateShapes(Vec<DigitizedShape>),
+    ExportDst {
+        path: PathBuf,
+        label: String,
+        commands: Vec<StitchCommand>,
+    },
 }
 
 /// Loaded design payload returned asynchronously to the UI.
@@ -27,10 +35,23 @@ pub struct LoadedDesign {
     pub stitch_count: usize,
 }
 
+/// Result returned asynchronously by [`EngineWorker`].
+#[derive(Debug, Clone)]
+pub enum WorkerOutcome {
+    Loaded(LoadedDesign),
+    ShapesRegenerated {
+        shapes: Vec<DigitizedShape>,
+        commands: Vec<StitchCommand>,
+        bounds: StitchBounds,
+        stitch_count: usize,
+    },
+    ExportedDst(PathBuf),
+}
+
 /// Handle to the background worker thread.
 pub struct EngineWorker {
     tx: mpsc::Sender<WorkerCommand>,
-    rx: mpsc::Receiver<Result<LoadedDesign, String>>,
+    rx: mpsc::Receiver<Result<WorkerOutcome, String>>,
 }
 
 impl EngineWorker {
@@ -38,7 +59,7 @@ impl EngineWorker {
     #[must_use]
     pub fn spawn() -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<WorkerCommand>();
-        let (res_tx, res_rx) = mpsc::channel::<Result<LoadedDesign, String>>();
+        let (res_tx, res_rx) = mpsc::channel::<Result<WorkerOutcome, String>>();
 
         thread::spawn(move || {
             while let Ok(cmd) = cmd_rx.recv() {
@@ -63,23 +84,71 @@ impl EngineWorker {
 
     /// Non-blocking poll for any completed worker result.
     #[must_use]
-    pub fn try_recv(&self) -> Option<Result<LoadedDesign, String>> {
+    pub fn try_recv(&self) -> Option<Result<WorkerOutcome, String>> {
         self.rx.try_recv().ok()
     }
 }
 
-fn handle_command(cmd: WorkerCommand) -> Result<LoadedDesign, String> {
+fn handle_command(cmd: WorkerCommand) -> Result<WorkerOutcome, String> {
     match cmd {
         WorkerCommand::LoadSamplePatch => {
             let path = PathBuf::from("tests/fixtures/sample.dst");
             if path.exists() {
-                load_file_design(&path)
+                load_file_design(&path).map(WorkerOutcome::Loaded)
             } else {
-                Ok(build_demo_design("Demo Patch", 24.0, 0.40))
+                Ok(WorkerOutcome::Loaded(build_demo_design(
+                    "Demo Patch",
+                    24.0,
+                    0.40,
+                )))
             }
         }
-        WorkerCommand::LoadStress50k => Ok(build_stress_50k_design()),
-        WorkerCommand::LoadFile(path) => load_file_design(&path),
+        WorkerCommand::LoadStress50k => Ok(WorkerOutcome::Loaded(build_stress_50k_design())),
+        WorkerCommand::LoadFile(path) => load_file_design(&path).map(WorkerOutcome::Loaded),
+        WorkerCommand::RegenerateShapes(mut shapes) => {
+            let mut commands = Vec::new();
+            let mut prev_color: Option<usize> = None;
+            for shape in &mut shapes {
+                shape.stitches = synthesize_shape_stitches(shape);
+                if let Some(pc) = prev_color {
+                    if pc != shape.color_index {
+                        commands.push(StitchCommand::Trim);
+                        commands.push(StitchCommand::ColorChange(shape.color_index));
+                    }
+                } else if shape.color_index > 0 {
+                    commands.push(StitchCommand::ColorChange(shape.color_index));
+                }
+                commands.extend_from_slice(&shape.stitches);
+                prev_color = Some(shape.color_index);
+            }
+            if !commands.is_empty() {
+                commands.push(StitchCommand::End);
+            }
+            let stats = compute_stats(&commands);
+            Ok(WorkerOutcome::ShapesRegenerated {
+                shapes,
+                commands,
+                bounds: stats.bounds,
+                stitch_count: stats.stitch_count,
+            })
+        }
+        WorkerCommand::ExportDst {
+            path,
+            label,
+            commands,
+        } => {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create export directory: {e}"))?;
+            }
+            let file =
+                std::fs::File::create(&path).map_err(|e| format!("Failed to create .dst: {e}"))?;
+            write_dst(std::io::BufWriter::new(file), &label, &commands)
+                .map_err(|e| format!("Failed to write .dst: {e}"))?;
+            Ok(WorkerOutcome::ExportedDst(path))
+        }
     }
 }
 
