@@ -7,8 +7,9 @@ pub use run::{
     RunVariant, generate_run,
 };
 pub use satin::{
-    DEFAULT_SATIN_DENSITY_FACTOR, DEFAULT_THREAD_DENIER, SatinColumn, SatinParams, auto_spacing_mm,
-    generate_satin,
+    DEFAULT_CAP_ANGLE_DEG, DEFAULT_FRACTIONAL_SPACING, DEFAULT_MITER_ANGLE_DEG,
+    DEFAULT_SATIN_DENSITY_FACTOR, DEFAULT_SHORTENING_THRESHOLD_MM, DEFAULT_THREAD_DENIER,
+    SatinColumn, SatinParams, auto_spacing_mm, generate_satin,
 };
 pub use stitch::{
     ABS_MIN_STITCH_LENGTH_MM, DEFAULT_MIN_STITCH_LENGTH_MM, MAX_DST_STEP_MM, MAX_EXP_STEP_MM,
