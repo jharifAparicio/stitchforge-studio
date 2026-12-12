@@ -11,7 +11,7 @@ use crate::canvas_grid::{draw_backdrop_grid, draw_grid_and_rulers, draw_measure_
 use crate::digitizing::{ActiveTool, DigitizedShape, DigitizingDraft, NodeKind};
 use crate::reshape::draw_digitizing_overlay;
 
-const THREAD_COLORS: [Color; 8] = [
+pub const THREAD_COLORS: [Color; 8] = [
     Color::from_rgb(0.24, 0.56, 0.98),
     Color::from_rgb(0.94, 0.30, 0.32),
     Color::from_rgb(0.22, 0.78, 0.48),
@@ -100,6 +100,7 @@ pub enum CanvasEventMsg {
 pub struct StitchCanvas<'a> {
     pub cache: &'a Cache,
     pub camera: &'a ViewportCamera,
+    pub hoop_mm: (f64, f64),
     pub commands: &'a [StitchCommand],
     pub view_mode: ViewMode,
     pub active_tool: ActiveTool,
@@ -252,7 +253,7 @@ where
     ) -> Vec<Geometry> {
         let size = bounds.size();
         let base_geom = self.cache.draw(renderer, size, |frame| {
-            draw_grid_and_rulers(frame, self.camera, size);
+            draw_grid_and_rulers(frame, self.camera, size, self.hoop_mm);
             draw_backdrop_grid(frame, self.camera, size, self.backdrop);
             draw_stitches(
                 frame,
