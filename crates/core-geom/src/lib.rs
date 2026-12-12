@@ -1,9 +1,14 @@
 pub mod run;
+pub mod satin;
 pub mod stitch;
 
 pub use run::{
     DEFAULT_CHORD_GAP_MM, DEFAULT_RUN_MIN_LENGTH_MM, DEFAULT_RUN_NOMINAL_LENGTH_MM, RunParams,
     RunVariant, generate_run,
+};
+pub use satin::{
+    DEFAULT_SATIN_DENSITY_FACTOR, DEFAULT_THREAD_DENIER, SatinColumn, SatinParams, auto_spacing_mm,
+    generate_satin,
 };
 pub use stitch::{
     ABS_MIN_STITCH_LENGTH_MM, DEFAULT_MIN_STITCH_LENGTH_MM, MAX_DST_STEP_MM, MAX_EXP_STEP_MM,
