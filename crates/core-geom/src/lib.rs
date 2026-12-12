@@ -1,3 +1,5 @@
+pub mod document;
+pub mod fabric;
 pub mod pull_comp;
 pub mod routing;
 pub mod run;
@@ -7,6 +9,14 @@ pub mod tatami;
 pub mod tie;
 pub mod underlay;
 
+pub use document::{
+    AppliqueParams, ContourEl, ContourPath, DesignDocument, EmbroideryObject, HoopConfig,
+    StitchParams, ThreadColor,
+};
+pub use fabric::{
+    EffectivePhysics, FabricKind, FabricProfile, ObjectOverrides, TemplateDefaults,
+    resolve_effective_physics,
+};
 pub use pull_comp::{
     DEFAULT_PULL_COMP_MM, PullCompMode, PullCompParams, apply_pull_comp_ring,
     apply_pull_compensation, flatten_ring, offset_closed_ring, ring_to_bezpath,
