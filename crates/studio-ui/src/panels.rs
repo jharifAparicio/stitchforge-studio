@@ -1,8 +1,8 @@
 //! Dockable contextual panels (`Propiedades`, `Lista Color-Objeto`, `Aros`) and Color Palette bar.
 
-use core_geom::FabricKind;
+use core_geom::{BaselineKind, BooleanOpKind, FabricKind};
 use iced::border;
-use iced::widget::{button, column, container, row, scrollable, slider, text};
+use iced::widget::{button, column, container, row, scrollable, slider, text, text_input};
 use iced::{Alignment, Color, Element, Length};
 use smart_assist::{CopilotPrediction, PredictionSource};
 
@@ -31,9 +31,16 @@ pub enum PanelMsg {
     ApplyCopilotSuggestion,
     AutoHoop,
     AutoStartEnd,
+    ApplyBoolean(BooleanOpKind),
+    KnifeCutSelected,
+    LetterTextChanged(String),
+    LetterBaselineChanged(BaselineKind),
+    LetterHeightChanged(f64),
+    GenerateLettering,
 }
 
-/// Renders the dockable right sidebar containing Hoops, Copilot HUD, Properties, and Color-Object List.
+/// Renders the dockable right sidebar containing Hoops, Copilot HUD, Tools, Properties, and Color-Object List.
+#[allow(clippy::too_many_arguments)]
 pub fn view_side_panel<'a, M>(
     shapes: &'a [DigitizedShape],
     selected: Option<usize>,
@@ -41,6 +48,9 @@ pub fn view_side_panel<'a, M>(
     active_fabric: FabricKind,
     copilot: Option<&'a CopilotPrediction>,
     audit_warnings: &'a [String],
+    letter_text: &'a str,
+    letter_baseline: BaselineKind,
+    letter_height_mm: f64,
     map_msg: fn(PanelMsg) -> M,
 ) -> Element<'a, M>
 where
@@ -48,12 +58,20 @@ where
 {
     let hoops_section = view_hoops_section(active_hoop, active_fabric, map_msg);
     let copilot_section = view_copilot_hud(copilot, audit_warnings, map_msg);
+    let tools_section =
+        view_booleans_and_lettering(letter_text, letter_baseline, letter_height_mm, map_msg);
     let props_section = view_properties_section(selected.and_then(|i| shapes.get(i)), map_msg);
     let list_section = view_color_object_list(shapes, selected, map_msg);
 
-    let panel = column![hoops_section, copilot_section, props_section, list_section]
-        .spacing(12)
-        .width(Length::Fill);
+    let panel = column![
+        hoops_section,
+        copilot_section,
+        tools_section,
+        props_section,
+        list_section
+    ]
+    .spacing(12)
+    .width(Length::Fill);
 
     container(scrollable(panel).height(Length::Fill))
         .width(Length::Fixed(285.0))
@@ -202,6 +220,80 @@ where
             ..container::Style::default()
         })
         .into()
+}
+
+fn view_booleans_and_lettering<'a, M>(
+    letter_text: &'a str,
+    letter_baseline: BaselineKind,
+    letter_height_mm: f64,
+    map_msg: fn(PanelMsg) -> M,
+) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let base_btn = |b: BaselineKind, lbl: &str| {
+        let active = matches!(
+            (b, letter_baseline),
+            (BaselineKind::Straight, BaselineKind::Straight)
+                | (BaselineKind::Arc { .. }, BaselineKind::Arc { .. })
+                | (BaselineKind::Circle { .. }, BaselineKind::Circle { .. })
+        );
+        let txt = if active {
+            format!("{lbl}*")
+        } else {
+            lbl.to_string()
+        };
+        button(text(txt).size(10)).on_press(map_msg(PanelMsg::LetterBaselineChanged(b)))
+    };
+
+    let h_btn = |h: f64| {
+        let txt = if (letter_height_mm - h).abs() < 0.5 {
+            format!("{h:.0}*")
+        } else {
+            format!("{h:.0}")
+        };
+        button(text(txt).size(10)).on_press(map_msg(PanelMsg::LetterHeightChanged(h)))
+    };
+
+    column![
+        text("Booleanas (2 últimos obj)").size(12),
+        row![
+            button(text("Soldar").size(10))
+                .on_press(map_msg(PanelMsg::ApplyBoolean(BooleanOpKind::Weld))),
+            button(text("Aplanar").size(10))
+                .on_press(map_msg(PanelMsg::ApplyBoolean(BooleanOpKind::Flatten))),
+            button(text("Excluir").size(10))
+                .on_press(map_msg(PanelMsg::ApplyBoolean(BooleanOpKind::Exclude))),
+        ]
+        .spacing(4),
+        row![
+            button(text("SinTrasl").size(10)).on_press(map_msg(PanelMsg::ApplyBoolean(
+                BooleanOpKind::RemoveOverlaps
+            ))),
+            button(text("Cuchillo").size(10)).on_press(map_msg(PanelMsg::KnifeCutSelected)),
+        ]
+        .spacing(4),
+        text("Tipografía (Lettering)").size(12),
+        row![
+            text_input("Texto...", letter_text)
+                .on_input(move |s| map_msg(PanelMsg::LetterTextChanged(s)))
+                .size(12)
+                .width(Length::Fill),
+            button(text("+ Texto").size(11)).on_press(map_msg(PanelMsg::GenerateLettering)),
+        ]
+        .spacing(4),
+        row![
+            base_btn(BaselineKind::Straight, "Recta"),
+            base_btn(BaselineKind::Arc { radius_mm: 28.0 }, "Arco"),
+            base_btn(BaselineKind::Circle { radius_mm: 24.0 }, "Círculo"),
+            h_btn(8.0),
+            h_btn(14.0),
+            h_btn(22.0),
+        ]
+        .spacing(3),
+    ]
+    .spacing(5)
+    .into()
 }
 
 fn view_properties_section<'a, M>(

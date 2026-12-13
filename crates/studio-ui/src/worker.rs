@@ -5,9 +5,10 @@ use std::sync::mpsc;
 use std::thread;
 
 use core_geom::{
-    ContourEl, ContourPath, DesignDocument, FabricKind, FabricProfile, HoopConfig, StitchBounds,
-    StitchCommand, TatamiParams, TatamiRegion, TemplateDefaults, compute_stats,
-    extract_geometry_features, generate_tatami,
+    BooleanOpKind, BooleanPolygon, ContourEl, ContourPath, DesignDocument, FabricKind,
+    FabricProfile, HoopConfig, LetteringParams, StitchBounds, StitchCommand, TatamiParams,
+    TatamiRegion, TemplateDefaults, apply_boolean_op, compute_stats, extract_geometry_features,
+    generate_lettering, generate_tatami, knife_cut_polygon,
 };
 use io_formats::{read_dst, read_stf, write_dst, write_stf};
 use smart_assist::{
@@ -15,7 +16,10 @@ use smart_assist::{
     predict_parameters, train_on_saved_document,
 };
 
-use crate::digitizing::{DigitizedShape, synthesize_shape_stitches};
+use crate::digitizing::{
+    DigitizeNode, DigitizedShape, NodeKind, ObjectStitchType, nodes_to_contour,
+    synthesize_shape_stitches,
+};
 
 /// Commands sent from `studio-ui` to the background worker thread.
 #[derive(Debug, Clone)]
@@ -24,6 +28,17 @@ pub enum WorkerCommand {
     LoadStress50k,
     LoadFile(PathBuf),
     RegenerateShapes(Vec<DigitizedShape>),
+    ApplyBooleanOp {
+        shapes: Vec<DigitizedShape>,
+        op: BooleanOpKind,
+        next_id: u64,
+    },
+    KnifeCut {
+        shapes: Vec<DigitizedShape>,
+        target_idx: usize,
+        next_id: u64,
+    },
+    GenerateLettering(LetteringParams),
     PredictForShape {
         shape: DigitizedShape,
         fabric: FabricKind,
@@ -147,38 +162,61 @@ fn handle_command(cmd: WorkerCommand, db: &mut CopilotDb) -> Result<WorkerOutcom
         }
         WorkerCommand::LoadStress50k => Ok(WorkerOutcome::Loaded(build_stress_50k_design())),
         WorkerCommand::LoadFile(path) => load_file_design(&path).map(WorkerOutcome::Loaded),
-        WorkerCommand::RegenerateShapes(mut shapes) => {
-            let started = std::time::Instant::now();
-            let mut commands = Vec::new();
-            let mut prev_color: Option<usize> = None;
-            for shape in &mut shapes {
-                shape.stitches = synthesize_shape_stitches(shape);
-                if !shape.visible {
-                    continue;
-                }
-                if let Some(pc) = prev_color {
-                    if pc != shape.color_index {
-                        commands.push(StitchCommand::Trim);
-                        commands.push(StitchCommand::ColorChange(shape.color_index));
-                    }
-                } else if shape.color_index > 0 {
-                    commands.push(StitchCommand::ColorChange(shape.color_index));
-                }
-                commands.extend_from_slice(&shape.stitches);
-                prev_color = Some(shape.color_index);
+        WorkerCommand::RegenerateShapes(shapes) => regenerate_all_outcome(shapes),
+        WorkerCommand::ApplyBooleanOp {
+            mut shapes,
+            op,
+            next_id,
+        } => {
+            if shapes.len() < 2 {
+                return Err("Need at least 2 shapes for Boolean operation".to_string());
             }
-            if !commands.is_empty() {
-                commands.push(StitchCommand::End);
+            let b = shapes.pop().ok_or("Missing clip shape")?;
+            let a = shapes.pop().ok_or("Missing subject shape")?;
+            let ca = nodes_to_contour(&a.nodes, true);
+            let cb = nodes_to_contour(&b.nodes, true);
+            let polys = apply_boolean_op(&ca, &a.holes, &cb, &b.holes, op, 0.8);
+            for (cur_id, poly) in (next_id..).zip(polys) {
+                shapes.push(shape_from_boolean(&a, poly, cur_id));
             }
-            let stats = compute_stats(&commands);
-            let regen_ms = started.elapsed().as_secs_f64() * 1000.0;
-            Ok(WorkerOutcome::ShapesRegenerated {
-                shapes,
-                commands,
+            if matches!(op, BooleanOpKind::Flatten | BooleanOpKind::RemoveOverlaps) {
+                shapes.push(b);
+            }
+            regenerate_all_outcome(shapes)
+        }
+        WorkerCommand::KnifeCut {
+            mut shapes,
+            target_idx,
+            next_id,
+        } => {
+            if target_idx >= shapes.len() {
+                return Err("No shape selected for knife cut".to_string());
+            }
+            let target = shapes.remove(target_idx);
+            let contour = nodes_to_contour(&target.nodes, true);
+            let mid_y = if target.nodes.is_empty() {
+                0.0
+            } else {
+                target.nodes.iter().map(|n| n.pos.1).sum::<f64>() / target.nodes.len() as f64
+            };
+            let pieces =
+                knife_cut_polygon(&contour, &target.holes, (-500.0, mid_y), (500.0, mid_y));
+            for (cur_id, poly) in (next_id..).zip(pieces) {
+                shapes.push(shape_from_boolean(&target, poly, cur_id));
+            }
+            regenerate_all_outcome(shapes)
+        }
+        WorkerCommand::GenerateLettering(params) => {
+            let label = format!("Text: {}", params.text);
+            let mut cmds = generate_lettering(&params);
+            cmds.push(StitchCommand::End);
+            let stats = compute_stats(&cmds);
+            Ok(WorkerOutcome::Loaded(LoadedDesign {
+                label,
+                commands: cmds,
                 bounds: stats.bounds,
                 stitch_count: stats.stitch_count,
-                regen_ms,
-            })
+            }))
         }
         WorkerCommand::PredictForShape { shape, fabric } => {
             let profile = FabricProfile::for_kind(fabric);
@@ -395,4 +433,64 @@ fn make_rect_contour(x0: f64, y0: f64, x1: f64, y1: f64) -> ContourPath {
             ContourEl::ClosePath,
         ],
     }
+}
+
+fn regenerate_all_outcome(mut shapes: Vec<DigitizedShape>) -> Result<WorkerOutcome, String> {
+    let started = std::time::Instant::now();
+    let mut commands = Vec::new();
+    let mut prev_color: Option<usize> = None;
+    for shape in &mut shapes {
+        shape.stitches = synthesize_shape_stitches(shape);
+        if !shape.visible {
+            continue;
+        }
+        if let Some(pc) = prev_color {
+            if pc != shape.color_index {
+                commands.push(StitchCommand::Trim);
+                commands.push(StitchCommand::ColorChange(shape.color_index));
+            }
+        } else if shape.color_index > 0 {
+            commands.push(StitchCommand::ColorChange(shape.color_index));
+        }
+        commands.extend_from_slice(&shape.stitches);
+        prev_color = Some(shape.color_index);
+    }
+    if !commands.is_empty() {
+        commands.push(StitchCommand::End);
+    }
+    let stats = compute_stats(&commands);
+    let regen_ms = started.elapsed().as_secs_f64() * 1000.0;
+    Ok(WorkerOutcome::ShapesRegenerated {
+        shapes,
+        commands,
+        bounds: stats.bounds,
+        stitch_count: stats.stitch_count,
+        regen_ms,
+    })
+}
+
+fn shape_from_boolean(template: &DigitizedShape, poly: BooleanPolygon, id: u64) -> DigitizedShape {
+    let nodes: Vec<DigitizeNode> = poly
+        .exterior
+        .elements
+        .iter()
+        .filter_map(|&el| match el {
+            ContourEl::MoveTo(x, y) | ContourEl::LineTo(x, y) => {
+                Some(DigitizeNode::new((x, y), NodeKind::Corner))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut shape = DigitizedShape::from_draft(
+        id,
+        template.color_index,
+        ObjectStitchType::Tatami,
+        nodes,
+        template.underlay_enabled,
+    );
+    shape.holes = poly.holes;
+    shape.stitch_angle_deg = template.stitch_angle_deg;
+    shape.density_mm = template.density_mm;
+    shape.pull_comp_mm = template.pull_comp_mm;
+    shape
 }

@@ -99,6 +99,7 @@ pub struct DigitizedShape {
     pub color_index: usize,
     pub stitch_type: ObjectStitchType,
     pub nodes: Vec<DigitizeNode>,
+    pub holes: Vec<ContourPath>,
     pub closed: bool,
     pub stitch_angle_deg: f64,
     pub satin_width_mm: f64,
@@ -132,6 +133,7 @@ impl DigitizedShape {
             color_index,
             stitch_type,
             nodes,
+            holes: Vec::new(),
             closed,
             stitch_angle_deg: 25.0,
             satin_width_mm: 3.0,
@@ -190,7 +192,7 @@ impl DigitizedShape {
             id: self.id,
             color_index: self.color_index,
             geometry,
-            holes: Vec::new(),
+            holes: self.holes.clone(),
             rail_b,
             stitch_lines: Vec::new(),
             entry_point: self.entry_mm,
@@ -346,7 +348,7 @@ pub fn synthesize_shape_stitches(shape: &DigitizedShape) -> Vec<StitchCommand> {
             let comp = apply_pull_compensation(&bez, pull);
             let region = TatamiRegion {
                 exterior: comp,
-                holes: Vec::new(),
+                holes: shape.holes.iter().map(ContourPath::to_bezpath).collect(),
             };
             let mut cmds = if shape.underlay_enabled {
                 generate_region_underlay(
