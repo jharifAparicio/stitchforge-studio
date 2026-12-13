@@ -1,14 +1,19 @@
-//! Asynchronous background engine worker (keeps heavy geometry & file parsing off UI thread).
+//! Asynchronous background engine worker (geometry, file I/O, and local copilot ML).
 
 use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 
 use core_geom::{
-    ContourEl, ContourPath, StitchBounds, StitchCommand, TatamiParams, TatamiRegion, compute_stats,
-    generate_tatami,
+    ContourEl, ContourPath, DesignDocument, FabricKind, FabricProfile, HoopConfig, StitchBounds,
+    StitchCommand, TatamiParams, TatamiRegion, TemplateDefaults, compute_stats,
+    extract_geometry_features, generate_tatami,
 };
-use io_formats::{read_dst, read_stf, write_dst};
+use io_formats::{read_dst, read_stf, write_dst, write_stf};
+use smart_assist::{
+    CopilotDb, CopilotPrediction, ParamSnapshot, audit_density_warnings, fabric_id,
+    predict_parameters, train_on_saved_document,
+};
 
 use crate::digitizing::{DigitizedShape, synthesize_shape_stitches};
 
@@ -19,6 +24,17 @@ pub enum WorkerCommand {
     LoadStress50k,
     LoadFile(PathBuf),
     RegenerateShapes(Vec<DigitizedShape>),
+    PredictForShape {
+        shape: DigitizedShape,
+        fabric: FabricKind,
+    },
+    SaveStfAndTrain {
+        path: PathBuf,
+        name: String,
+        fabric: FabricKind,
+        shapes: Vec<DigitizedShape>,
+        suggested: Vec<Option<ParamSnapshot>>,
+    },
     ExportDst {
         path: PathBuf,
         label: String,
@@ -46,6 +62,16 @@ pub enum WorkerOutcome {
         stitch_count: usize,
         regen_ms: f64,
     },
+    CopilotSuggestion {
+        shape_id: u64,
+        prediction: CopilotPrediction,
+        ghost_stitches: Vec<StitchCommand>,
+        audit_warnings: Vec<String>,
+    },
+    SavedAndTrained {
+        path: PathBuf,
+        trained_objects: usize,
+    },
     ExportedDst(PathBuf),
 }
 
@@ -63,8 +89,9 @@ impl EngineWorker {
         let (res_tx, res_rx) = mpsc::channel::<Result<WorkerOutcome, String>>();
 
         thread::spawn(move || {
+            let mut db = open_local_copilot_db();
             while let Ok(cmd) = cmd_rx.recv() {
-                let result = handle_command(cmd);
+                let result = handle_command(cmd, &mut db);
                 if res_tx.send(result).is_err() {
                     break;
                 }
@@ -90,7 +117,21 @@ impl EngineWorker {
     }
 }
 
-fn handle_command(cmd: WorkerCommand) -> Result<WorkerOutcome, String> {
+fn open_local_copilot_db() -> CopilotDb {
+    let db_path = PathBuf::from("target/copilot.db");
+    if let Some(parent) = db_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match CopilotDb::open(&db_path) {
+        Ok(db) => db,
+        Err(_) => match CopilotDb::open_in_memory() {
+            Ok(mem) => mem,
+            Err(err) => panic!("failed to initialize fallback in-memory CopilotDb: {err}"),
+        },
+    }
+}
+
+fn handle_command(cmd: WorkerCommand, db: &mut CopilotDb) -> Result<WorkerOutcome, String> {
     match cmd {
         WorkerCommand::LoadSamplePatch => {
             let path = PathBuf::from("tests/fixtures/sample.dst");
@@ -137,6 +178,79 @@ fn handle_command(cmd: WorkerCommand) -> Result<WorkerOutcome, String> {
                 bounds: stats.bounds,
                 stitch_count: stats.stitch_count,
                 regen_ms,
+            })
+        }
+        WorkerCommand::PredictForShape { shape, fabric } => {
+            let profile = FabricProfile::for_kind(fabric);
+            let fid = fabric_id(&profile);
+            let emb = shape.to_embroidery_object();
+            let feats = extract_geometry_features(&emb, &fid);
+            let prediction =
+                predict_parameters(db, &feats).map_err(|e| format!("Copilot error: {e}"))?;
+
+            let current_snap = ParamSnapshot {
+                pull_comp_mm: shape.pull_comp_mm,
+                density_value: shape.density_mm,
+                stitch_angle_deg: shape.stitch_angle_deg,
+                underlay_layers: usize::from(shape.underlay_enabled),
+            };
+            let mut audit_warnings = audit_density_warnings(&feats, current_snap);
+            for w in &prediction.warnings {
+                if !audit_warnings.contains(w) {
+                    audit_warnings.push(w.clone());
+                }
+            }
+
+            let mut ghost_shape = shape.clone();
+            ghost_shape.pull_comp_mm = prediction.snapshot.pull_comp_mm;
+            ghost_shape.density_mm = prediction.snapshot.density_value;
+            ghost_shape.underlay_enabled = prediction.snapshot.underlay_layers > 0;
+            let ghost_stitches = synthesize_shape_stitches(&ghost_shape);
+
+            Ok(WorkerOutcome::CopilotSuggestion {
+                shape_id: shape.id,
+                prediction,
+                ghost_stitches,
+                audit_warnings,
+            })
+        }
+        WorkerCommand::SaveStfAndTrain {
+            path,
+            name,
+            fabric,
+            shapes,
+            suggested,
+        } => {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create .stf directory: {e}"))?;
+            }
+            let objects = shapes
+                .iter()
+                .map(DigitizedShape::to_embroidery_object)
+                .collect();
+            let doc = DesignDocument {
+                name,
+                order_id: "STUDIO".to_string(),
+                colorway: Vec::new(),
+                template: TemplateDefaults::default(),
+                fabric: FabricProfile::for_kind(fabric),
+                hoop: HoopConfig::default(),
+                objects,
+            };
+            let file =
+                std::fs::File::create(&path).map_err(|e| format!("Failed to create .stf: {e}"))?;
+            write_stf(std::io::BufWriter::new(file), &doc)
+                .map_err(|e| format!("Failed to write .stf: {e}"))?;
+
+            let trained_objects = train_on_saved_document(db, &doc, &suggested)
+                .map_err(|e| format!("Copilot training error: {e}"))?;
+
+            Ok(WorkerOutcome::SavedAndTrained {
+                path,
+                trained_objects,
             })
         }
         WorkerCommand::ExportDst {
@@ -233,7 +347,6 @@ fn build_demo_design(label: &str, size_mm: f64, row_spacing_mm: f64) -> LoadedDe
 }
 
 fn build_stress_50k_design() -> LoadedDesign {
-    // 4 colored Tatami quadrants totaling ~50,000+ stitches for viewport FPS benchmarking.
     let mut commands = Vec::with_capacity(55_000);
     let quadrants = [
         (-45.0, -45.0, -2.0, -2.0),

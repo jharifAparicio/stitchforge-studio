@@ -102,6 +102,7 @@ pub struct StitchCanvas<'a> {
     pub camera: &'a ViewportCamera,
     pub hoop_mm: (f64, f64),
     pub commands: &'a [StitchCommand],
+    pub ghost_stitches: &'a [StitchCommand],
     pub view_mode: ViewMode,
     pub active_tool: ActiveTool,
     pub measure: &'a MeasureState,
@@ -269,9 +270,13 @@ where
             && self.measure.anchor_mm.is_some()
             && self.measure.hover_mm.is_some();
         let has_digitizing_overlay = !self.draft.nodes.is_empty() || self.reshape_shape.is_some();
+        let has_ghost = !self.ghost_stitches.is_empty();
 
-        if has_measure || has_digitizing_overlay {
+        if has_measure || has_digitizing_overlay || has_ghost {
             let mut overlay = Frame::new(renderer, size);
+            if has_ghost {
+                draw_ghost_preview(&mut overlay, self.camera, size, self.ghost_stitches);
+            }
             if let (Some(a), Some(b)) = (self.measure.anchor_mm, self.measure.hover_mm)
                 && self.measure.active
             {
@@ -308,6 +313,40 @@ where
             mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()
+        }
+    }
+}
+
+fn draw_ghost_preview(
+    frame: &mut Frame,
+    cam: &ViewportCamera,
+    size: Size,
+    ghost_stitches: &[StitchCommand],
+) {
+    let ghost_stroke = Stroke {
+        style: canvas::Style::Solid(Color::from_rgba(0.18, 0.92, 0.88, 0.35)),
+        width: 1.4,
+        line_cap: LineCap::Round,
+        line_dash: LineDash {
+            segments: &[3.0, 2.0],
+            offset: 0,
+        },
+        ..Stroke::default()
+    };
+
+    let mut cur_mm = (0.0_f64, 0.0_f64);
+    for &cmd in ghost_stitches {
+        match cmd {
+            StitchCommand::Stitch(x, y) => {
+                let p1 = cam.world_to_screen(cur_mm, size);
+                let p2 = cam.world_to_screen((x, y), size);
+                frame.stroke(&Path::line(p1, p2), ghost_stroke);
+                cur_mm = (x, y);
+            }
+            StitchCommand::Jump(x, y) => {
+                cur_mm = (x, y);
+            }
+            _ => {}
         }
     }
 }
