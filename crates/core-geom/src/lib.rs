@@ -1,5 +1,8 @@
+pub mod booleans;
 pub mod document;
 pub mod fabric;
+pub mod glyphs;
+pub mod lettering;
 pub mod metrics;
 pub mod pull_comp;
 pub mod routing;
@@ -10,6 +13,9 @@ pub mod tatami;
 pub mod tie;
 pub mod underlay;
 
+pub use booleans::{
+    BooleanOpKind, BooleanPolygon, apply_boolean_op, boolean_polygon_area_mm2, knife_cut_polygon,
+};
 pub use document::{
     AppliqueParams, ContourEl, ContourPath, DesignDocument, EmbroideryObject, HoopConfig,
     StitchParams, ThreadColor,
@@ -17,6 +23,11 @@ pub use document::{
 pub use fabric::{
     EffectivePhysics, FabricKind, FabricProfile, ObjectOverrides, TemplateDefaults,
     resolve_effective_physics,
+};
+pub use glyphs::{VectorGlyph, kerning_pair, lookup_glyph};
+pub use lettering::{
+    BaselineKind, EnvelopeKind, LetterUnderlay, LetteringParams, generate_lettering,
+    underlay_for_letter_height,
 };
 pub use metrics::{GeometryFeatures, ObjectKind, extract_geometry_features};
 pub use pull_comp::{

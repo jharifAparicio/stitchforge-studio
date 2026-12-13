@@ -4,7 +4,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use core_geom::{FabricKind, StitchBounds, StitchCommand};
+use core_geom::{
+    BaselineKind, EnvelopeKind, FabricKind, LetteringParams, StitchBounds, StitchCommand,
+};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{button, canvas, column, container, row, text};
 use iced::{Alignment, Color, Element, Length, Size, Subscription, time};
@@ -58,6 +60,9 @@ pub struct StudioApp {
     camera: ViewportCamera,
     active_hoop: HoopPreset,
     active_fabric: FabricKind,
+    letter_text: String,
+    letter_baseline: BaselineKind,
+    letter_height_mm: f64,
     design_label: String,
     commands: Vec<StitchCommand>,
     bounds: StitchBounds,
@@ -100,6 +105,9 @@ impl StudioApp {
             camera: ViewportCamera::default(),
             active_hoop: STANDARD_HOOPS[0],
             active_fabric: FabricKind::Pique,
+            letter_text: "STITCH".to_string(),
+            letter_baseline: BaselineKind::Straight,
+            letter_height_mm: 14.0,
             design_label: "Loading...".to_string(),
             commands: Vec::new(),
             bounds: StitchBounds::default(),
@@ -329,6 +337,50 @@ impl StudioApp {
                 let (dx, dy) = auto_center_start_end(&mut self.shapes);
                 self.status_note = format!("Centered ({dx:.1}, {dy:.1}) mm");
                 self.trigger_worker_regen();
+            }
+            PanelMsg::ApplyBoolean(op) => {
+                let next_id = self.next_shape_id;
+                self.next_shape_id += 4;
+                self.worker.send(WorkerCommand::ApplyBooleanOp {
+                    shapes: self.shapes.clone(),
+                    op,
+                    next_id,
+                });
+            }
+            PanelMsg::KnifeCutSelected => {
+                if let Some(idx) = self.reshape.selected_shape {
+                    let next_id = self.next_shape_id;
+                    self.next_shape_id += 4;
+                    self.worker.send(WorkerCommand::KnifeCut {
+                        shapes: self.shapes.clone(),
+                        target_idx: idx,
+                        next_id,
+                    });
+                }
+            }
+            PanelMsg::LetterTextChanged(txt) => {
+                self.letter_text = txt;
+            }
+            PanelMsg::LetterBaselineChanged(b) => {
+                self.letter_baseline = b;
+            }
+            PanelMsg::LetterHeightChanged(h) => {
+                self.letter_height_mm = h;
+            }
+            PanelMsg::GenerateLettering => {
+                self.shapes.clear();
+                self.active_copilot = None;
+                self.ghost_stitches.clear();
+                self.reshape = ReshapeState::default();
+                self.worker
+                    .send(WorkerCommand::GenerateLettering(LetteringParams {
+                        text: self.letter_text.clone(),
+                        height_mm: self.letter_height_mm,
+                        letter_spacing_mm: 1.4,
+                        baseline: self.letter_baseline,
+                        envelope: EnvelopeKind::None,
+                        origin_mm: (0.0, 0.0),
+                    }));
             }
         }
     }
@@ -777,6 +829,9 @@ impl StudioApp {
             self.active_fabric,
             self.active_copilot.as_ref(),
             &self.audit_warnings,
+            &self.letter_text,
+            self.letter_baseline,
+            self.letter_height_mm,
             Message::Panel,
         );
 
