@@ -1,12 +1,14 @@
-//! Main `StudioApp` state, workshop keyboard shortcuts (`F2–F9`, `H`), panels, and layout.
+//! Main `StudioApp` state, workshop keyboard shortcuts (`F2–F9`, `H`, `Tab`, `Ctrl+S`), and layout.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use core_geom::{StitchBounds, StitchCommand};
+use core_geom::{FabricKind, StitchBounds, StitchCommand};
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::widget::{button, canvas, column, container, row, text};
 use iced::{Alignment, Color, Element, Length, Size, Subscription, time};
+use smart_assist::{CopilotPrediction, ParamSnapshot};
 
 use crate::camera::ViewportCamera;
 use crate::digitizing::{
@@ -33,6 +35,7 @@ pub enum Message {
     SetStitchType(ObjectStitchType),
     CycleColor,
     CloseAndGenerate,
+    SaveStfAndTrain,
     ExportDst,
     ToggleBackdrop,
     TogglePlayer,
@@ -54,6 +57,7 @@ pub struct StudioApp {
     cache: canvas::Cache,
     camera: ViewportCamera,
     active_hoop: HoopPreset,
+    active_fabric: FabricKind,
     design_label: String,
     commands: Vec<StitchCommand>,
     bounds: StitchBounds,
@@ -64,6 +68,10 @@ pub struct StudioApp {
     active_color: usize,
     underlay_enabled: bool,
     shapes: Vec<DigitizedShape>,
+    suggested_by_id: HashMap<u64, ParamSnapshot>,
+    active_copilot: Option<CopilotPrediction>,
+    ghost_stitches: Vec<StitchCommand>,
+    audit_warnings: Vec<String>,
     next_shape_id: u64,
     next_group_id: u64,
     draft: DigitizingDraft,
@@ -91,6 +99,7 @@ impl StudioApp {
             cache: canvas::Cache::new(),
             camera: ViewportCamera::default(),
             active_hoop: STANDARD_HOOPS[0],
+            active_fabric: FabricKind::Pique,
             design_label: "Loading...".to_string(),
             commands: Vec::new(),
             bounds: StitchBounds::default(),
@@ -101,6 +110,10 @@ impl StudioApp {
             active_color: 0,
             underlay_enabled: true,
             shapes: Vec::new(),
+            suggested_by_id: HashMap::new(),
+            active_copilot: None,
+            ghost_stitches: Vec::new(),
+            audit_warnings: Vec::new(),
             next_shape_id: 1,
             next_group_id: 1,
             draft: DigitizingDraft::default(),
@@ -157,6 +170,7 @@ impl StudioApp {
                 self.status_note = format!("Active thread color #{}", self.active_color + 1);
             }
             Message::CloseAndGenerate => self.commit_draft_shape(),
+            Message::SaveStfAndTrain => self.trigger_save_and_train(),
             Message::ExportDst => self.trigger_export_dst(),
             Message::ToggleBackdrop => {
                 self.backdrop.visible = !self.backdrop.visible;
@@ -173,12 +187,18 @@ impl StudioApp {
             }
             Message::LoadSample => {
                 self.shapes.clear();
+                self.active_copilot = None;
+                self.ghost_stitches.clear();
+                self.audit_warnings.clear();
                 self.reshape = ReshapeState::default();
                 self.status_note = "Loading sample...".to_string();
                 self.worker.send(WorkerCommand::LoadSamplePatch);
             }
             Message::LoadStress50k => {
                 self.shapes.clear();
+                self.active_copilot = None;
+                self.ghost_stitches.clear();
+                self.audit_warnings.clear();
                 self.reshape = ReshapeState::default();
                 self.status_note = "Generating 50k stitches on worker...".to_string();
                 self.worker.send(WorkerCommand::LoadStress50k);
@@ -201,6 +221,7 @@ impl StudioApp {
             PanelMsg::SelectShape(idx) => {
                 if idx < self.shapes.len() {
                     self.reshape.selected_shape = Some(idx);
+                    self.request_copilot_prediction();
                     self.cache.clear();
                 }
             }
@@ -294,6 +315,11 @@ impl StudioApp {
                 self.active_hoop = hoop;
                 self.cache.clear();
             }
+            PanelMsg::SelectFabric(fabric) => {
+                self.active_fabric = fabric;
+                self.request_copilot_prediction();
+            }
+            PanelMsg::ApplyCopilotSuggestion => self.apply_copilot_suggestion(),
             PanelMsg::AutoHoop => {
                 self.active_hoop = auto_select_hoop(self.bounds);
                 self.status_note = format!("Auto Hoop: {}", self.active_hoop.name);
@@ -304,6 +330,31 @@ impl StudioApp {
                 self.status_note = format!("Centered ({dx:.1}, {dy:.1}) mm");
                 self.trigger_worker_regen();
             }
+        }
+    }
+
+    fn apply_copilot_suggestion(&mut self) {
+        let Some(pred) = self.active_copilot.clone() else {
+            return;
+        };
+        if let Some(s) = self.selected_unlocked_shape_mut() {
+            s.pull_comp_mm = pred.snapshot.pull_comp_mm;
+            s.density_mm = pred.snapshot.density_value;
+            s.underlay_enabled = pred.snapshot.underlay_layers > 0;
+            self.ghost_stitches.clear();
+            self.status_note = "Copilot parameters applied".to_string();
+            self.trigger_worker_regen();
+        }
+    }
+
+    fn request_copilot_prediction(&self) {
+        if let Some(idx) = self.reshape.selected_shape
+            && let Some(shape) = self.shapes.get(idx)
+        {
+            self.worker.send(WorkerCommand::PredictForShape {
+                shape: shape.clone(),
+                fabric: self.active_fabric,
+            });
         }
     }
 
@@ -321,7 +372,27 @@ impl StudioApp {
         if !self.shapes.is_empty() {
             self.worker
                 .send(WorkerCommand::RegenerateShapes(self.shapes.clone()));
+            self.request_copilot_prediction();
         }
+    }
+
+    fn trigger_save_and_train(&mut self) {
+        if self.shapes.is_empty() {
+            self.status_note = "Digitize at least 1 object before saving .stf".to_string();
+            return;
+        }
+        let suggested = self
+            .shapes
+            .iter()
+            .map(|s| self.suggested_by_id.get(&s.id).copied())
+            .collect();
+        self.worker.send(WorkerCommand::SaveStfAndTrain {
+            path: PathBuf::from("target/saved_design.stf"),
+            name: self.design_label.clone(),
+            fabric: self.active_fabric,
+            shapes: self.shapes.clone(),
+            suggested,
+        });
     }
 
     fn poll_worker(&mut self) {
@@ -346,6 +417,28 @@ impl StudioApp {
                         stitch_count
                     );
                     self.cache.clear();
+                }
+                Ok(WorkerOutcome::CopilotSuggestion {
+                    shape_id,
+                    prediction,
+                    ghost_stitches,
+                    audit_warnings,
+                }) => {
+                    self.suggested_by_id.insert(shape_id, prediction.snapshot);
+                    self.active_copilot = Some(prediction);
+                    self.ghost_stitches = ghost_stitches;
+                    self.audit_warnings = audit_warnings;
+                    self.cache.clear();
+                }
+                Ok(WorkerOutcome::SavedAndTrained {
+                    path,
+                    trained_objects,
+                }) => {
+                    self.status_note = format!(
+                        "Saved {} + trained {trained_objects} objs in SQLite",
+                        path.display()
+                    );
+                    self.request_copilot_prediction();
                 }
                 Ok(WorkerOutcome::ExportedDst(path)) => {
                     self.status_note = format!("Exported .DST -> {}", path.display());
@@ -529,6 +622,7 @@ impl StudioApp {
         self.draft.ctrl_held = modifiers.contains(Modifiers::CTRL);
 
         match key {
+            Key::Named(Named::Tab) => self.apply_copilot_suggestion(),
             Key::Named(Named::Enter) => self.commit_draft_shape(),
             Key::Named(Named::Backspace) => {
                 if self.active_tool == ActiveTool::Digitize {
@@ -558,6 +652,7 @@ impl StudioApp {
             }
             Key::Named(Named::F9) => self.trigger_export_dst(),
             Key::Character(ref ch) => match ch.as_str() {
+                "s" | "S" if modifiers.contains(Modifiers::CTRL) => self.trigger_save_and_train(),
                 "g" | "G" => self.commit_draft_shape(),
                 "h" | "H" => {
                     let next = if self.active_tool == ActiveTool::Reshape {
@@ -634,6 +729,7 @@ impl StudioApp {
             button(text(tool_tag(ActiveTool::Measure, "[M] Measure")).size(12))
                 .on_press(Message::SetTool(ActiveTool::Measure)),
             button(text("[Enter] Gen").size(12)).on_press(Message::CloseAndGenerate),
+            button(text("[Ctrl+S] Save .stf").size(12)).on_press(Message::SaveStfAndTrain),
             button(text("[F9] .DST").size(12)).on_press(Message::ExportDst),
             button(text("[T] View").size(12)).on_press(Message::SetViewMode(
                 if self.view_mode == ViewMode::TrueView {
@@ -662,6 +758,7 @@ impl StudioApp {
             camera: &self.camera,
             hoop_mm: (self.active_hoop.width_mm, self.active_hoop.height_mm),
             commands: &self.commands,
+            ghost_stitches: &self.ghost_stitches,
             view_mode: self.view_mode,
             active_tool: self.active_tool,
             measure: &self.measure,
@@ -677,6 +774,9 @@ impl StudioApp {
             &self.shapes,
             self.reshape.selected_shape,
             self.active_hoop,
+            self.active_fabric,
+            self.active_copilot.as_ref(),
+            &self.audit_warnings,
             Message::Panel,
         );
 

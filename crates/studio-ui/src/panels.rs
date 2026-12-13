@@ -1,8 +1,10 @@
 //! Dockable contextual panels (`Propiedades`, `Lista Color-Objeto`, `Aros`) and Color Palette bar.
 
+use core_geom::FabricKind;
 use iced::border;
 use iced::widget::{button, column, container, row, scrollable, slider, text};
 use iced::{Alignment, Color, Element, Length};
+use smart_assist::{CopilotPrediction, PredictionSource};
 
 use crate::digitizing::{DigitizedShape, ObjectStitchType};
 use crate::hoops::{HoopPreset, STANDARD_HOOPS};
@@ -25,25 +27,31 @@ pub enum PanelMsg {
     ToggleUnderlay,
     SelectColor(usize),
     SelectHoop(HoopPreset),
+    SelectFabric(FabricKind),
+    ApplyCopilotSuggestion,
     AutoHoop,
     AutoStartEnd,
 }
 
-/// Renders the dockable right sidebar containing Hoops, Properties, and Color-Object List.
+/// Renders the dockable right sidebar containing Hoops, Copilot HUD, Properties, and Color-Object List.
 pub fn view_side_panel<'a, M>(
     shapes: &'a [DigitizedShape],
     selected: Option<usize>,
     active_hoop: HoopPreset,
+    active_fabric: FabricKind,
+    copilot: Option<&'a CopilotPrediction>,
+    audit_warnings: &'a [String],
     map_msg: fn(PanelMsg) -> M,
 ) -> Element<'a, M>
 where
     M: Clone + 'a,
 {
-    let hoops_section = view_hoops_section(active_hoop, map_msg);
+    let hoops_section = view_hoops_section(active_hoop, active_fabric, map_msg);
+    let copilot_section = view_copilot_hud(copilot, audit_warnings, map_msg);
     let props_section = view_properties_section(selected.and_then(|i| shapes.get(i)), map_msg);
     let list_section = view_color_object_list(shapes, selected, map_msg);
 
-    let panel = column![hoops_section, props_section, list_section]
+    let panel = column![hoops_section, copilot_section, props_section, list_section]
         .spacing(12)
         .width(Length::Fill);
 
@@ -90,7 +98,11 @@ where
         .into()
 }
 
-fn view_hoops_section<'a, M>(active_hoop: HoopPreset, map_msg: fn(PanelMsg) -> M) -> Element<'a, M>
+fn view_hoops_section<'a, M>(
+    active_hoop: HoopPreset,
+    active_fabric: FabricKind,
+    map_msg: fn(PanelMsg) -> M,
+) -> Element<'a, M>
 where
     M: Clone + 'a,
 {
@@ -105,6 +117,15 @@ where
             .push(button(text(label).size(11)).on_press(map_msg(PanelMsg::SelectHoop(hoop))));
     }
 
+    let fabric_btn = |kind: FabricKind, lbl: &str| {
+        let txt = if kind == active_fabric {
+            format!("{lbl}*")
+        } else {
+            lbl.to_string()
+        };
+        button(text(txt).size(10)).on_press(map_msg(PanelMsg::SelectFabric(kind)))
+    };
+
     column![
         text(format!("Aro: {}", active_hoop.name)).size(13),
         preset_row,
@@ -113,9 +134,74 @@ where
             button(text("Inicio/Fin Auto").size(11)).on_press(map_msg(PanelMsg::AutoStartEnd)),
         ]
         .spacing(6),
+        text(format!("Tela: {:?}", active_fabric)).size(12),
+        row![
+            fabric_btn(FabricKind::Cotton, "Alg"),
+            fabric_btn(FabricKind::Pique, "Piqué"),
+            fabric_btn(FabricKind::Fleece, "Polar"),
+            fabric_btn(FabricKind::CapBuckram, "Gorra"),
+        ]
+        .spacing(4),
     ]
     .spacing(6)
     .into()
+}
+
+fn view_copilot_hud<'a, M>(
+    copilot: Option<&'a CopilotPrediction>,
+    audit_warnings: &'a [String],
+    map_msg: fn(PanelMsg) -> M,
+) -> Element<'a, M>
+where
+    M: Clone + 'a,
+{
+    let mut col = column![text("Copiloto IA (Local)").size(13)].spacing(4);
+
+    if let Some(pred) = copilot {
+        let src = match pred.source {
+            PredictionSource::PhysicalPrior => "Prior físico",
+            PredictionSource::AdaptiveLocal => "Modelo adaptativo",
+        };
+        col = col
+            .push(text(format!("{src} ({} muestras)", pred.sample_count)).size(11))
+            .push(
+                text(format!(
+                    "Pull: {:.2} mm | Paso: {:.2} | UL: {}",
+                    pred.snapshot.pull_comp_mm,
+                    pred.snapshot.density_value,
+                    pred.snapshot.underlay_layers
+                ))
+                .size(11),
+            )
+            .push(
+                button(text("[Tab] Aplicar Ghost").size(11))
+                    .on_press(map_msg(PanelMsg::ApplyCopilotSuggestion)),
+            );
+    } else {
+        col = col.push(text("Digitaliza un objeto para ver sugerencia.").size(11));
+    }
+
+    for warn in audit_warnings.iter().take(2) {
+        col = col.push(
+            text(format!("! {warn}"))
+                .size(10)
+                .color(Color::from_rgb(0.98, 0.72, 0.25)),
+        );
+    }
+
+    container(col)
+        .padding(8)
+        .width(Length::Fill)
+        .style(|_theme| container::Style {
+            background: Some(Color::from_rgba(0.10, 0.16, 0.20, 0.75).into()),
+            border: border::Border {
+                color: Color::from_rgba(0.18, 0.85, 0.82, 0.40),
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
 }
 
 fn view_properties_section<'a, M>(

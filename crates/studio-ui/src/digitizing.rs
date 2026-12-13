@@ -1,10 +1,11 @@
 //! Rapid digitizing FSM, node representation (`Corner` / `Smooth`), and stitch synthesis.
 
 use core_geom::{
-    ContourEl, ContourPath, PullCompParams, RunParams, RunVariant, SanitizeOptions, SatinColumn,
-    SatinParams, StitchCommand, TatamiParams, TatamiRegion, TieParams, UnderlayParams,
-    apply_pull_compensation, flatten_ring, generate_region_underlay, generate_run, generate_satin,
-    generate_tatami, sanitize_stitches, wrap_with_ties,
+    AppliqueParams, ContourEl, ContourPath, EmbroideryObject, ObjectOverrides, PullCompParams,
+    RunParams, RunVariant, SanitizeOptions, SatinColumn, SatinParams, StitchCommand, StitchParams,
+    TatamiParams, TatamiRegion, TieParams, UnderlayLayer, UnderlayParams, apply_pull_compensation,
+    flatten_ring, generate_region_underlay, generate_run, generate_satin, generate_tatami,
+    sanitize_stitches, wrap_with_ties,
 };
 
 /// Active workshop tool mode.
@@ -146,6 +147,79 @@ impl DigitizedShape {
         };
         shape.stitches = synthesize_shape_stitches(&shape);
         shape
+    }
+
+    /// Converts this UI shape into a `core-geom` [`EmbroideryObject`] for feature extraction and `.stf`.
+    #[must_use]
+    pub fn to_embroidery_object(&self) -> EmbroideryObject {
+        let geometry = nodes_to_contour(&self.nodes, self.closed);
+        let (rail_b, params) = match self.stitch_type {
+            ObjectStitchType::Run => (None, StitchParams::Run(RunParams::default())),
+            ObjectStitchType::TripleRun => (
+                None,
+                StitchParams::Run(RunParams {
+                    variant: RunVariant::Triple,
+                    ..RunParams::default()
+                }),
+            ),
+            ObjectStitchType::Satin => {
+                let spine: Vec<(f64, f64)> = flatten_ring(&geometry.to_bezpath(), 0.05)
+                    .into_iter()
+                    .map(|p| (p.x, p.y))
+                    .collect();
+                let (ra, rb) = if spine.len() >= 2 {
+                    offset_spine_rails(&spine, self.satin_width_mm * 0.5)
+                } else {
+                    (geometry.clone(), geometry.clone())
+                };
+                let _ = ra;
+                (Some(rb), StitchParams::Satin(SatinParams::default()))
+            }
+            ObjectStitchType::Tatami => (
+                None,
+                StitchParams::Tatami(TatamiParams {
+                    stitch_angle_deg: self.stitch_angle_deg,
+                    row_spacing_mm: self.density_mm,
+                    ..TatamiParams::default()
+                }),
+            ),
+        };
+
+        let _ = AppliqueParams::default();
+        EmbroideryObject {
+            id: self.id,
+            color_index: self.color_index,
+            geometry,
+            holes: Vec::new(),
+            rail_b,
+            stitch_lines: Vec::new(),
+            entry_point: self.entry_mm,
+            exit_point: self.exit_mm,
+            params,
+            underlay: UnderlayParams {
+                enabled: self.underlay_enabled,
+                cover_angle_deg: self.stitch_angle_deg,
+                layers: if self.underlay_enabled {
+                    vec![UnderlayLayer::edge_run(1.0)]
+                } else {
+                    Vec::new()
+                },
+            },
+            pull_comp: PullCompParams {
+                amount_mm: self.pull_comp_mm,
+                stitch_angle_deg: self.stitch_angle_deg,
+                ..PullCompParams::default()
+            },
+            ties: TieParams::default(),
+            overrides: ObjectOverrides {
+                tatami_row_spacing_mm: (self.stitch_type == ObjectStitchType::Tatami)
+                    .then_some(self.density_mm),
+                satin_density_factor: (self.stitch_type == ObjectStitchType::Satin)
+                    .then_some((self.density_mm / 0.40).clamp(0.4, 2.5)),
+                pull_comp_mm: Some(self.pull_comp_mm),
+            },
+            cached_stitches: self.stitches.clone(),
+        }
     }
 }
 
