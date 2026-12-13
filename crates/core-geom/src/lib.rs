@@ -1,5 +1,6 @@
 pub mod document;
 pub mod fabric;
+pub mod metrics;
 pub mod pull_comp;
 pub mod routing;
 pub mod run;
@@ -17,6 +18,7 @@ pub use fabric::{
     EffectivePhysics, FabricKind, FabricProfile, ObjectOverrides, TemplateDefaults,
     resolve_effective_physics,
 };
+pub use metrics::{GeometryFeatures, ObjectKind, extract_geometry_features};
 pub use pull_comp::{
     DEFAULT_PULL_COMP_MM, PullCompMode, PullCompParams, apply_pull_comp_ring,
     apply_pull_compensation, flatten_ring, offset_closed_ring, ring_to_bezpath,

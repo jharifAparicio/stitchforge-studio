@@ -1,14 +1,9 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+//! Local adaptive embroidery copilot (`smart-assist`).
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub mod db;
+pub mod error;
+pub mod snapshot;
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+pub use db::{CopilotDb, DigitizingEvent};
+pub use error::CopilotError;
+pub use snapshot::{ParamSnapshot, fabric_id};
